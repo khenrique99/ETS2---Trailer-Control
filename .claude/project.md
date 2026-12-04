@@ -30,7 +30,7 @@
 - Checks before PR: `scripts\build.ps1` (build + tests)
 - Auto chain after /feature and /fix: commit (never open a dev into main PR)
 - Release mechanism: none automatic; manual with the `release-standard` skill (`scripts/build.ps1`, `scripts/publish-release.ps1`)
-- Last tag: v0.4.0-beta.1+ets2.1.62 (stable: v0.3.2+ets2.1.62)
+- Last tag: v1.0.0+ets2.1.62.x (history of 0.x releases deleted on 2026-12-04)
 - Commit format: override: Conventional Commits in English (`type(scope): imperative summary`), scopes in `CLAUDE.md` section 1.3
 - Deploy line in commits: no
 

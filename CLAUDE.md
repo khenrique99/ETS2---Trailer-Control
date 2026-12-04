@@ -54,16 +54,16 @@ SemVer. `0.x` enquanto o backend de memória for experimental. Atualizar `CHANGE
 
 **Padrão de release lido pelo site** (o `publish-release.ps1` confere antes de publicar; detalhes e comandos na
 skill `release-standard`, `.claude/skills/release-standard/SKILL.md`):
-- Tag `v<versão>+ets2.<jogo>`, com o jogo em `major.minor.x` (o **`.x` é obrigatório**), ex.: `v0.4.0+ets2.1.62.x`;
-  experimental: `v0.5.0-experimental+ets2.1.62.x`, só a partir da `dev`.
+- Tag `v<versão>+ets2.<jogo>`, com o jogo em `major.minor.x` (o **`.x` é obrigatório**), ex.: `v1.0.0+ets2.1.62.x`;
+  experimental: `v1.1.0-experimental+ets2.1.62.x`, só a partir da `dev`.
 - Título `Trailer Control <versão> — ETS2 <jogo>`; exatamente um zip `TrailerControl-v<versão>-ETS2-<jogo>-plugins.zip`
   (`scripts/build.ps1 -GameTag ETS2-1.62.x`).
 - **Status Atual ou Experimental**, nunca escrito na tag, no título nem no corpo: `-experimental` = pré-lançamento
   = Experimental; estável publicada com `--latest` = Atual. A próxima estável tira o "Latest" da anterior sozinha.
 - Corpo bilíngue (🇧🇷, linha `---`, 🇺🇸) com `### Mudanças` / `### Changes` de 1 a 3 linhas para o jogador:
   modelo em `docs/release-notes-TEMPLATE.md`.
-- **Nunca** renomear nem apagar tag ou asset de release publicada. As releases antigas (`v0.3.1+ets2.1.62`,
-  `v0.3.2+ets2.1.62`, `v0.4.0-beta.1+ets2.1.62`) ficam como estão; o padrão vale para as próximas.
+- **Nunca** renomear nem apagar tag ou asset de release publicada. Em 2026-12-04 o Kelvin pediu o reinício do
+  histórico: as releases `0.x` foram apagadas e a `v1.0.0+ets2.1.62.x` é a primeira; daqui em diante a regra vale.
 - Fluxo estável: PR na `dev` → `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x -Push` → `scripts/build.ps1`
   na `main` → `scripts/publish-release.ps1 -Game 1.62.x -NotesFile docs\release-notes-X.Y.Z.md`.
   Experimental: `TC_RELEASE_SUFFIX "-experimental"`, build e `publish-release.ps1 -Game 1.62.x -Branch dev -NotesFile ...`.
