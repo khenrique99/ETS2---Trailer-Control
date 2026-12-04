@@ -5,6 +5,8 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-04
+
 ### Alterado
 - Painel: a composição agora é desenhada com um caminhão, graneleiros genéricos e dolly com quinta roda, em vez de caixas iguais. No bitrem, a quinta roda fica na traseira da primeira carreta.
 - Demonstração: botões para ver cada situação (sem reboque, simples, bitrem, rodotrem, rodotrês, tritrem). `--demo --scenario N` abre direto numa delas.
