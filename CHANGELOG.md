@@ -13,8 +13,13 @@ Primeira versão estável. O histórico das versões 0.x foi encerrado e as rele
   tela do plugin pelo atalho **Ctrl + -**, com um botão **Desengatar / Engatar** por articulação.
 - Desengate e engate do cavalo pelo controle nativo do jogo e das articulações internas (dolly,
   bitrem, rodotrem) pelo backend de memória, com mangueiras removidas e recriadas junto.
-- Alarme sonoro da seta com volume ajustável, tecla de atalho configurável e botão de diagnóstico.
+- Tecla de atalho configurável pela tela e botão de diagnóstico.
 - Desliga o backend de memória no TruckersMP; no Convoy pode ser desligado em `[memoria]`.
+
+### Sem o alarme da seta
+- O alarme sonoro da seta não faz parte do Trailer Control: ele fica no
+  [Trailer Sounds](https://github.com/khenrique99/ETS2---Trailer-Sounds), que concentra os sons.
+  Um `[som]` antigo no `trailer_control.ini` é ignorado.
 
 ### Padronizado
 - Padrão de release do site: tag `v<versão>+ets2.<jogo>` com o jogo em `major.minor.x`, título

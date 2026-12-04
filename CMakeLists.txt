@@ -32,7 +32,6 @@ if(EXISTS "${SCS_SDK_DIR}/include/scssdk_telemetry.h")
         src/command_inbox.cpp
         src/app_launcher.cpp
         src/status_writer.cpp
-        src/blinker_sound.cpp
         src/exports.def
     )
     target_include_directories(trailer_control PRIVATE "${SCS_SDK_DIR}/include" "${CMAKE_SOURCE_DIR}/src")
@@ -40,7 +39,7 @@ if(EXISTS "${SCS_SDK_DIR}/include/scssdk_telemetry.h")
     if(MSVC)
         target_compile_options(trailer_control PRIVATE ${TC_MSVC_OPTIONS})
     endif()
-    target_link_libraries(trailer_control PRIVATE user32 shell32 ole32 psapi version winmm)
+    target_link_libraries(trailer_control PRIVATE user32 shell32 ole32 psapi version)
 
     # Copia o .ini para junto da DLL
     add_custom_command(TARGET trailer_control POST_BUILD
@@ -59,7 +58,6 @@ add_executable(trailer_control_app WIN32
     app/hotkey_text.cpp
     app/json.cpp
     src/shared/ini_edit.cpp
-    src/blinker_sound.cpp
     app/app.rc
 )
 target_include_directories(trailer_control_app PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
@@ -67,7 +65,7 @@ target_compile_definitions(trailer_control_app PRIVATE ${TC_DEFINES})
 if(MSVC)
     target_compile_options(trailer_control_app PRIVATE ${TC_MSVC_OPTIONS})
 endif()
-target_link_libraries(trailer_control_app PRIVATE user32 gdi32 shell32 ole32 comctl32 dwmapi uxtheme winmm)
+target_link_libraries(trailer_control_app PRIVATE user32 gdi32 shell32 ole32 comctl32 dwmapi uxtheme)
 set_target_properties(trailer_control_app PROPERTIES OUTPUT_NAME "TrailerControl")
 if(MSVC)
     # O manifesto vem do app.rc (DPI por monitor, controles v6, UTF-8)
@@ -76,13 +74,13 @@ endif()
 
 # ---------------------------------------------------------------- testes (sem o jogo)
 enable_testing()
-add_executable(tc_tests tests/tests.cpp app/json.cpp app/model.cpp app/hotkey_text.cpp src/command_inbox.cpp src/shared/ini_edit.cpp src/blinker_sound.cpp)
+add_executable(tc_tests tests/tests.cpp app/json.cpp app/model.cpp app/hotkey_text.cpp src/command_inbox.cpp src/shared/ini_edit.cpp)
 target_include_directories(tc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
 target_compile_definitions(tc_tests PRIVATE ${TC_DEFINES})
 if(MSVC)
     target_compile_options(tc_tests PRIVATE ${TC_MSVC_OPTIONS})
 endif()
-target_link_libraries(tc_tests PRIVATE shell32 ole32 winmm)
+target_link_libraries(tc_tests PRIVATE shell32 ole32)
 add_test(NAME tc_tests COMMAND tc_tests)
 
 # "Jogo falso" para testar plugin + app sem o ETS2 (precisa do SDK)

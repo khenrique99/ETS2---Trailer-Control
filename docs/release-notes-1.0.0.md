@@ -7,7 +7,7 @@ Primeira versão estável: engata e desengata qualquer articulação da composi�
 ### Mudanças
 - Primeira versão estável do Trailer Control (esta versão substitui as 0.x).
 - Engata e desengata cavalo, dolly, bitrem, rodotrem, rodotrês e HCT pela tela (Ctrl + -).
-- Inclui o alarme sonoro da seta com volume ajustável.
+- O alarme sonoro da seta não faz parte do plugin: ele está no Trailer Sounds.
 
 ### Compatibilidade
 
@@ -46,7 +46,7 @@ First stable version: couples and uncouples any joint of the combination from th
 ### Changes
 - First stable release of Trailer Control (this version replaces the 0.x ones).
 - Couples and uncouples tractor, dolly, B-double, road train, triple and HCT from the screen (Ctrl + -).
-- Includes the turn-signal alarm sound with adjustable volume.
+- The turn-signal alarm sound is not part of the plugin: it lives in Trailer Sounds.
 
 ### Compatibility
 
