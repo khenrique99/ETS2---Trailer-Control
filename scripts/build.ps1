@@ -3,11 +3,12 @@
     Compila plugin + app, roda os testes e gera o zip da release em dist\ (so os 3 arquivos da pasta plugins).
 .DESCRIPTION
     Precisa do Visual Studio 2022 (ou Build Tools) com C++ e do SCS SDK em .\sdk.
-    Uso:  powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-SkipTests] [-GameTag ETS2-1.62] [-TestPackage]
+    Uso:  powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-SkipTests] [-GameTag ETS2-1.62.x] [-TestPackage]
     -TestPackage tambem gera build\...-teste.zip (plugin + jogo falso), fora da release.
-    GameTag vai no nome dos arquivos: a versao do jogo para a qual a release foi feita.
+    GameTag vai no nome dos arquivos: a versao do jogo para a qual a release foi feita (major.minor + ".x", ex.: ETS2-1.62.x).
+    Zip no padrao do site: TrailerControl-v<versao>-<GameTag>-plugins.zip (versao com -experimental se o CMakeLists tiver TC_RELEASE_SUFFIX).
 #>
-param([switch]$SkipTests, [string]$GameTag = 'ETS2-1.62', [switch]$TestPackage)
+param([switch]$SkipTests, [string]$GameTag = 'ETS2-1.62.x', [switch]$TestPackage)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -40,17 +41,22 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE) { throw 'Testes falharam' }
 }
 
-# Versao a partir do CMakeLists (project(... VERSION x.y.z ...))
-$version = ([regex]::Match((Get-Content "$root\CMakeLists.txt" -Raw), 'VERSION\s+(\d+\.\d+\.\d+)')).Groups[1].Value
-$base = "TrailerControl-v$version-$GameTag"
+# Versao: numero do CMakeLists (project(... VERSION x.y.z)) + sufixo opcional (set(TC_RELEASE_SUFFIX "-experimental"))
+$cmakeText = Get-Content "$root\CMakeLists.txt" -Raw
+$numeric = ([regex]::Match($cmakeText, 'project\([^)]*VERSION\s+(\d+\.\d+\.\d+)')).Groups[1].Value
+$suffix = ([regex]::Match($cmakeText, 'set\(TC_RELEASE_SUFFIX\s+"([^"]*)"')).Groups[1].Value
+$version = "$numeric$suffix"
+if ($version -notmatch '^\d+\.\d+\.\d+(-experimental)?$') { throw "Versao fora do padrao X.Y.Z ou X.Y.Z-experimental no CMakeLists.txt: '$version'" }
+if ($GameTag -notmatch '^ETS2-\d+\.\d+\.x$') { throw "GameTag fora do padrao (esperado ETS2-<major>.<minor>.x, ex.: ETS2-1.62.x): $GameTag" }
+$base ="TrailerControl-v$version-$GameTag"
 $rel = "$root\build\Release"
 $dist = Join-Path $root 'dist'
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 
-# O que vai para a release: so o zip com os arquivos da pasta plugins do jogo
+# O que vai para a release: so o zip com os 3 arquivos da pasta plugins do jogo
 # (o app fica junto da DLL: o atalho no jogo abre ele de la).
-$pluginFiles = @("$rel\trailer_control.dll", "$root\config\trailer_control.ini", "$rel\TrailerControl.exe", "$root\THIRD-PARTY-NOTICES.txt")
+$pluginFiles = @("$rel\trailer_control.dll", "$root\config\trailer_control.ini", "$rel\TrailerControl.exe")
 Compress-Archive -Path $pluginFiles -DestinationPath (Join-Path $dist "$base-plugins.zip")
 
 # Opcional, para desenvolvimento: plugin + jogo falso + guias (fora da release)
