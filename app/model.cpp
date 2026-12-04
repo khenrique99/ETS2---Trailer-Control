@@ -119,6 +119,83 @@ long long PluginSource::send(const std::string &action) {
 
 // ------------------------------------------------------------------ demonstracao
 
+namespace {
+
+struct Scenario {
+    const wchar_t *label;
+    const wchar_t *combination;
+    std::vector<UnitView> units;
+    std::vector<JointView> joints;
+};
+
+const wchar_t *const kTruckFifthWheel = L"Quinta roda do cavalo";
+const wchar_t *const kDrawbar = L"Lanca do dolly";
+const wchar_t *const kDollyFifthWheel = L"Quinta roda do dolly";
+const wchar_t *const kTrailerFifthWheel = L"Quinta roda bitrem/rodotrem";
+
+// Joint 0 e do cavalo (controle nativo); as demais so existem pela memoria.
+JointView joint(int index, const wchar_t *kind) {
+    return {index, index, index + 1, kind, true, index != 0, index == 0 ? L"entrada" : L"memoria"};
+}
+
+const std::vector<Scenario> &scenarios() {
+    const UnitView truck{0, L"cavalo", L"Scania S 730"};
+    static const std::vector<Scenario> list = {
+        {L"Sem reboque", L"Sem reboque", {truck}, {}},
+        {L"Simples",
+         L"Carreta simples",
+         {truck, {1, L"carreta", L"Graneleiro 3 eixos"}},
+         {joint(0, kTruckFifthWheel)}},
+        {L"Bitrem",
+         L"Bitrem (B-double)",
+         {truck, {1, L"carreta", L"Graneleiro 3 eixos"}, {2, L"carreta", L"Graneleiro 3 eixos"}},
+         {joint(0, kTruckFifthWheel), joint(1, kTrailerFifthWheel)}},
+        {L"Rodotrem",
+         L"Rodotrem / Double com dolly",
+         {truck, {1, L"carreta", L"Graneleiro 3 eixos"}, {2, L"dolly", L"Dolly 2 eixos"},
+          {3, L"carreta", L"Graneleiro 3 eixos"}},
+         {joint(0, kTruckFifthWheel), joint(1, kDrawbar), joint(2, kDollyFifthWheel)}},
+        {L"Rodotrês",
+         L"Treminhao / Road train com dolly",
+         {truck, {1, L"carreta", L"Graneleiro 3 eixos"}, {2, L"dolly", L"Dolly 2 eixos"},
+          {3, L"carreta", L"Graneleiro 3 eixos"}, {4, L"dolly", L"Dolly 2 eixos"},
+          {5, L"carreta", L"Graneleiro 3 eixos"}},
+         {joint(0, kTruckFifthWheel), joint(1, kDrawbar), joint(2, kDollyFifthWheel), joint(3, kDrawbar),
+          joint(4, kDollyFifthWheel)}},
+        {L"Tritrem",
+         L"Tritrem / Rodotres",
+         {truck, {1, L"carreta", L"Graneleiro 3 eixos"}, {2, L"carreta", L"Graneleiro 3 eixos"},
+          {3, L"carreta", L"Graneleiro 3 eixos"}},
+         {joint(0, kTruckFifthWheel), joint(1, kTrailerFifthWheel), joint(2, kTrailerFifthWheel)}},
+    };
+    return list;
+}
+
+constexpr int kDefaultScenario = 3; // rodotrem
+
+} // namespace
+
+int DemoSource::scenarioCount() const { return static_cast<int>(scenarios().size()); }
+
+std::wstring DemoSource::scenarioLabel(int index) const {
+    return index >= 0 && index < scenarioCount() ? scenarios()[static_cast<size_t>(index)].label : L"";
+}
+
+void DemoSource::setScenario(int index) {
+    if (index < 0 || index >= scenarioCount()) return;
+    const Scenario &sc = scenarios()[static_cast<size_t>(index)];
+    scenario_ = index;
+    sim_.combination = sc.combination;
+    sim_.units = sc.units;
+    sim_.joints = sc.joints;
+    sim_.selectedJoint = 0;
+    sim_.lastMessage = L"Modo demonstração: nada é enviado ao jogo.";
+    sim_.lastOk = true;
+    pending_.clear();
+    pendingSeq_.clear();
+    changed_ = true;
+}
+
 DemoSource::DemoSource() {
     GameState &s = sim_;
     s.fileFound = true;
@@ -132,15 +209,7 @@ DemoSource::DemoSource() {
     s.memoryStatus = L"ativo (demonstração)";
     s.exeVersion = L"1.62.3.3";
     s.pluginVersion = L"demo";
-    s.combination = L"Rodotrem / Double com dolly";
-    s.lastMessage = L"Modo demonstração: nada é enviado ao jogo.";
-    s.units = {{0, L"cavalo", L"Scania S 730"},
-               {1, L"carreta", L"Graneleira 3 eixos"},
-               {2, L"dolly", L"Dolly 2 eixos"},
-               {3, L"carreta", L"Graneleira 2 eixos"}};
-    s.joints = {{0, 0, 1, L"Quinta roda do cavalo", true, false, L"entrada"},
-                {1, 1, 2, L"Lanca do dolly", true, true, L"memoria"},
-                {2, 2, 3, L"Quinta roda do dolly", true, true, L"memoria"}};
+    setScenario(kDefaultScenario);
 }
 
 long long DemoSource::send(const std::string &action) {

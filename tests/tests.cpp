@@ -149,6 +149,22 @@ void testDemo() {
     CHECK(demo.poll(s));
     CHECK(!s.lastCommandOk);
 }
+
+void testDemoScenarios() {
+    tc::app::DemoSource demo;
+    tc::app::GameState s;
+    CHECK(demo.scenarioCount() >= 2);
+    for (int i = 0; i < demo.scenarioCount(); ++i) {
+        demo.setScenario(i);
+        CHECK(demo.scenario() == i);
+        CHECK(demo.poll(s));
+        CHECK(!s.units.empty() && s.units[0].kind == L"cavalo");
+        CHECK(s.joints.size() + 1 == s.units.size()); // uma articulacao entre cada par de unidades
+        CHECK(!demo.scenarioLabel(i).empty());
+    }
+    demo.setScenario(99); // fora da faixa: ignorado
+    CHECK(demo.scenario() == demo.scenarioCount() - 1);
+}
 } // namespace
 
 int main() {
@@ -158,6 +174,7 @@ int main() {
     testIniEdit();
     testHotkeyText();
     testDemo();
+    testDemoScenarios();
     std::printf("%d verificacoes, %d falha(s)\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

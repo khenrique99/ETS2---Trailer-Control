@@ -57,6 +57,11 @@ public:
     // Envia um comando; devolve o seq usado.
     virtual long long send(const std::string &action) = 0;
     virtual bool isDemo() const = 0;
+    // Composicoes simuladas (so a demonstracao tem).
+    virtual int scenarioCount() const { return 0; }
+    virtual int scenario() const { return 0; }
+    virtual void setScenario(int) {}
+    virtual std::wstring scenarioLabel(int) const { return {}; }
 };
 
 class PluginSource final : public Source {
@@ -77,8 +82,13 @@ public:
     bool poll(GameState &state) override;
     long long send(const std::string &action) override;
     bool isDemo() const override { return true; }
+    int scenarioCount() const override;
+    int scenario() const override { return scenario_; }
+    void setScenario(int index) override;
+    std::wstring scenarioLabel(int index) const override;
 
 private:
+    int scenario_ = 0;
     GameState sim_;
     long long seq_ = 0;
     std::vector<std::pair<unsigned long long, std::string>> pending_; // (quando, acao)
