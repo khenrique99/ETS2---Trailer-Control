@@ -4,6 +4,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/),
 versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
+### Padronizado
+- **Padrão de release para o site**: tag `v<versão>+ets2.<jogo>` com o jogo em `major.minor.x` (ex.: `1.62.x`),
+  título `Trailer Control <versão> — ETS2 <jogo>`, um único `TrailerControl-v<versão>-ETS2-<jogo>-plugins.zip`,
+  status Atual/Experimental sem escrever na release (`-experimental` = pré-lançamento) e corpo bilíngue com os
+  blocos curtos `### Mudanças` / `### Changes` (modelo em `docs/release-notes-TEMPLATE.md`). Novos:
+  `scripts/publish-release.ps1`, `TC_RELEASE_SUFFIX` no `CMakeLists.txt`; `build.ps1` e `promote-to-main.ps1`
+  (agora com `-Game`) conferem versão e jogo. As releases antigas ficam como estão.
+
 ### Removido
 - **Alarme sonoro da seta** (`[som]` no `.ini` e a faixa "Som da seta" na tela): foi para o
   [Trailer Sounds](https://github.com/khenrique99/ETS2---Trailer-Sounds) (o antigo Airbrake Audio),

@@ -22,14 +22,14 @@ Repositório: https://github.com/khenrique99/ETS2---Trailer-Control (privado)
 ### 1.2 Branches
 | Branch | Uso |
 |---|---|
-| `main` | Estável, só recebe promoções da `dev`. **Nunca** contém `CLAUDE.md` nem `.claude/`. Cada promoção vira tag `vX.Y.Z`. |
+| `main` | Estável, só recebe promoções da `dev`. **Nunca** contém `CLAUDE.md` nem `.claude/`. Cada promoção vira a tag `vX.Y.Z+ets2.A.B.x` (ver §1.4). |
 | `dev` | Integração. Onde ficam `CLAUDE.md` e `.claude/`. Todo trabalho parte daqui. |
 | `feature/<nome>` | Funcionalidade nova, criada a partir da `dev`. |
 | `fix/<nome>` | Correção, a partir da `dev`. |
 | `re/<alvo>` | Pesquisa de engenharia reversa (ex.: `re/trailer-chain-struct`). |
 
 - Nunca commitar direto na `main`. Nunca dar `push --force` na `main` ou na `dev`.
-- Promover `dev → main` **somente** com `scripts/promote-to-main.ps1 -Version X.Y.Z`
+- Promover `dev → main` **somente** com `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x`
   (remove os arquivos do Claude do merge). Se fizer manualmente, garantir que
   `CLAUDE.md` e `.claude/` não entram na `main`.
 - Arquivos do Claude (`CLAUDE.md`, `.claude/`) são editados e commitados **apenas na `dev`**.
@@ -47,7 +47,26 @@ Corpo (opcional) explica o **porquê**. Um commit = uma mudança lógica, compil
 
 ### 1.4 Versionamento
 SemVer. `0.x` enquanto o backend de memória for experimental. Atualizar `CHANGELOG.md`
-(seção `Unreleased`) em todo PR para a `dev`.
+(seção `Unreleased`) em todo PR para a `dev`; vira `[X.Y.Z]` na promoção.
+
+**Fonte da versão:** `project(... VERSION x.y.z)` no `CMakeLists.txt`, mais `set(TC_RELEASE_SUFFIX "")`
+(`""` = estável; `"-experimental"` = pré-lançamento). `build.ps1` e `publish-release.ps1` leem os dois.
+
+**Padrão de release lido pelo site** (o `publish-release.ps1` confere antes de publicar; detalhes e comandos na
+skill `release-standard`, `.claude/skills/release-standard/SKILL.md`):
+- Tag `v<versão>+ets2.<jogo>`, com o jogo em `major.minor.x` (o **`.x` é obrigatório**), ex.: `v0.4.0+ets2.1.62.x`;
+  experimental: `v0.5.0-experimental+ets2.1.62.x`, só a partir da `dev`.
+- Título `Trailer Control <versão> — ETS2 <jogo>`; exatamente um zip `TrailerControl-v<versão>-ETS2-<jogo>-plugins.zip`
+  (`scripts/build.ps1 -GameTag ETS2-1.62.x`).
+- **Status Atual ou Experimental**, nunca escrito na tag, no título nem no corpo: `-experimental` = pré-lançamento
+  = Experimental; estável publicada com `--latest` = Atual. A próxima estável tira o "Latest" da anterior sozinha.
+- Corpo bilíngue (🇧🇷, linha `---`, 🇺🇸) com `### Mudanças` / `### Changes` de 1 a 3 linhas para o jogador:
+  modelo em `docs/release-notes-TEMPLATE.md`.
+- **Nunca** renomear nem apagar tag ou asset de release publicada. As releases antigas (`v0.3.1+ets2.1.62`,
+  `v0.3.2+ets2.1.62`, `v0.4.0-beta.1+ets2.1.62`) ficam como estão; o padrão vale para as próximas.
+- Fluxo estável: PR na `dev` → `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x -Push` → `scripts/build.ps1`
+  na `main` → `scripts/publish-release.ps1 -Game 1.62.x -NotesFile docs\release-notes-X.Y.Z.md`.
+  Experimental: `TC_RELEASE_SUFFIX "-experimental"`, build e `publish-release.ps1 -Game 1.62.x -Branch dev -NotesFile ...`.
 
 ### 1.5 Segurança e escopo
 - O backend de memória roda em single-player e no **Convoy** (multiplayer oficial da SCS;
@@ -222,3 +241,7 @@ Objetivo: entender como o jogo representa a corrente de reboques.
 - Não afirmar que algo funciona no jogo sem teste real registrado; dizer claramente o que
   foi só compilado e o que foi testado.
 - Respeitar §1.1 em **todo** commit e PR.
+
+@.claude/principles.md
+
+@.claude/project.md

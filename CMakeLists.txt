@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(ets2_trailer_control VERSION 0.4.0 LANGUAGES CXX)
 
+# Sufixo de release lido por scripts/build.ps1 e scripts/publish-release.ps1 (nao afeta o build):
+# "" = estavel (vira Atual no site); "-experimental" = pre-lancamento (Experimental).
+set(TC_RELEASE_SUFFIX "")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
