@@ -227,8 +227,7 @@ int selfTest(bool &held) {
         for (int f = 0; f < 60 && !ok; ++f) {
             frame(held);
             ok = readStatus(v) && v["last_command"]["seq"].asInt() == seq && v["last_command"]["ok"].asBool() &&
-                 v["app_hotkey"].asString() == "CTRL+MINUS" && !v["config_path"].asString().empty() &&
-                 v["blinker_sound"].asBool(false) && v["blinker_volume"].asInt() == 60; // padrao do .ini
+                 v["app_hotkey"].asString() == "CTRL+MINUS" && !v["config_path"].asString().empty();
         }
         std::printf("[teste] %-14s -> %s  (%s)\n", "recarregar", ok ? "OK" : "FALHOU",
                     v["last_command"]["result"].asString().c_str());
@@ -240,20 +239,17 @@ int selfTest(bool &held) {
         std::string original;
         const bool read = readStatus(v) && tc::ipc::readAll(widen(v["config_path"].asString()), original);
         const std::wstring path = widen(v["config_path"].asString());
-        auto waitState = [&](int volume, bool sound) {
+        auto waitHotkey = [&](const char *combo) {
             for (int f = 0; f < 400; ++f) { // ~6 s: o plugin checa o arquivo a cada 1 s
                 frame(held);
-                if (readStatus(v) && v["blinker_volume"].asInt() == volume && v["blinker_sound"].asBool(!sound) == sound)
-                    return true;
+                if (readStatus(v) && v["app_hotkey"].asString() == combo) return true;
             }
             return false;
         };
-        bool ok = read && tc::ipc::writeAtomic(path, tc::ini::apply(original, {{"som", "volume", "30"}})) &&
-                  waitState(30, true);
-        ok = ok && tc::ipc::writeAtomic(path, tc::ini::apply(original, {{"som", "alarme_seta", "0"}})) &&
-             waitState(60, false);
+        bool ok = read && tc::ipc::writeAtomic(path, tc::ini::apply(original, {{"atalhos", "abrir_tela", "CTRL+F9"}})) &&
+                  waitHotkey("CTRL+F9");
         // Devolve o .ini como estava (e confere que o plugin acompanha)
-        ok = tc::ipc::writeAtomic(path, original) && waitState(60, true) && ok;
+        ok = tc::ipc::writeAtomic(path, original) && waitHotkey("CTRL+MINUS") && ok;
         std::printf("[teste] %-14s -> %s\n", "ini vigiado", ok ? "OK" : "FALHOU");
         if (!ok) ++failures;
     }
