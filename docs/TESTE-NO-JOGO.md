@@ -38,7 +38,7 @@ resultado.
   teclado vão só para ele (o caminhão não recebe nada); o jogo continua rodando atrás.
 - **Esc**, **Fechar** ou o próprio atalho fecham o painel. Sem mouse: **↑ ↓** escolhem a
   articulação e **Enter** engata/desengata.
-- **Som da seta** e **Volume** ficam na faixa de baixo do painel; **Diagnóstico** escreve no `game.log.txt`.
+- **Diagnóstico** (rodapé do painel) escreve no `game.log.txt`. O alarme sonoro da seta agora é do Airbrake Audio.
 - O atalho que abre o painel e as demais opções ficam no `trailer_control.ini`.
   `[tela] modo = externo` volta para a janela separada (`TrailerControl.exe`).
 
@@ -64,17 +64,13 @@ resultado.
 | 12 | Num bitrem, faça o mesmo com a articulação 1 | Igual aos passos 9–10 | |
 | 13 | Em **Configurações**, troque o atalho (ex.: Ctrl + F9), salve, volte ao jogo e use o atalho novo | A tela abre com o atalho novo; o cabeçalho mostra "Esc ou Ctrl + F9" | |
 | 14 | (Opcional) Num comboio **Convoy**, repita os passos 9–10 | Funciona igual; anote como os outros jogadores veem o reboque solto | |
-| 15 | Com carreta engatada, ligue a seta (e o pisca-alerta) | Um apito a cada acendida da luz; ao desligar a seta, para | |
-| 16 | Na tela, clique **Som da seta** (some o ✓) e ligue a seta | Sem som; clicar de novo volta o apito | |
-| 17 | Sem reboque engatado, ligue a seta | Sem apito | |
-| 18 | Arraste a barra de volume (0–100) | Toca uma prévia; o apito da seta muda de volume na hora; 0 = mudo | |
-| 19 | Edite `volume` em `[som]` no `.ini` com o jogo aberto | Vale em até 1 s, sem reiniciar | |
-| 20 | Desengatar uma articulação interna (dolly/bitrem) e olhar as mangueiras entre os reboques | As mangueiras somem do reboque solto (ficam penduradas no da frente); ao engatar de novo voltam | |
-| 21 | Com a articulação solta, dirigir o caminhão para longe (centenas de metros) | O jogo não fecha; se fechar, anote a distância e envie o `game.log.txt` | |
-| 22 | Com o painel aberto, mexa o mouse e aperte teclas do jogo (W, A, S, D, setas do jogo) | O cursor do painel aparece e segue o mouse; o caminhão e a câmera não reagem | |
-| 23 | Clique **Desengatar** na articulação 0 pelo painel | Funciona igual ao app externo; o painel continua aberto e a linha vira "Solta" | |
-| 24 | Feche com **Esc**, **Fechar** e com **Ctrl + -** (uma vez cada) | O painel some e o mouse volta a girar a câmera; nenhuma tecla fica "presa" | |
-| 25 | Abra o painel com o jogo em **tela cheia**, **janela** e **sem bordas**; troque a resolução | Aparece nos três; o tamanho acompanha a resolução | |
+| 15 | Edite `abrir_tela` em `[atalhos]` no `.ini` com o jogo aberto | Vale em até 1 s, sem reiniciar | |
+| 16 | Desengatar uma articulação interna (dolly/bitrem) e olhar as mangueiras entre os reboques | As mangueiras somem do reboque solto (ficam penduradas no da frente); ao engatar de novo voltam | |
+| 17 | Com a articulação solta, dirigir o caminhão para longe (centenas de metros) | O jogo não fecha; se fechar, anote a distância e envie o `game.log.txt` | |
+| 18 | Com o painel aberto, mexa o mouse e aperte teclas do jogo (W, A, S, D, setas do jogo) | O cursor do painel aparece e segue o mouse; o caminhão e a câmera não reagem | |
+| 19 | Clique **Desengatar** na articulação 0 pelo painel | Funciona igual ao app externo; o painel continua aberto e a linha vira "Solta" | |
+| 20 | Feche com **Esc**, **Fechar** e com **Ctrl + -** (uma vez cada) | O painel some e o mouse volta a girar a câmera; nenhuma tecla fica "presa" | |
+| 21 | Abra o painel com o jogo em **tela cheia**, **janela** e **sem bordas**; troque a resolução | Aparece nos três; o tamanho acompanha a resolução | |
 
 Anote também o que **não** for esperado: reboque que "pula", física estranha, travamento,
 reboque sumindo, aviso na entrega da carga, tela que não aparece por cima do jogo etc.

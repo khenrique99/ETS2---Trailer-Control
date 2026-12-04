@@ -1,7 +1,6 @@
 #include "controller.h"
 
 #include "app_launcher.h"
-#include "blinker_sound.h"
 #include "command_inbox.h"
 #include "input_backend.h"
 #include "log.h"
@@ -50,9 +49,6 @@ void Controller::configure(const Config &cfg) {
     // [tela] modo = jogo (painel dentro do jogo, padrao) | externo (TrailerControl.exe)
     Overlay::instance().configure(toLower(cfg.get("tela", "modo", "jogo")) != "externo");
     lastMultiplayerCheckMs_ = 0; // reavalia ja no proximo tick
-
-    BlinkerSound::instance().configure(cfg.getBool("som", "alarme_seta", true),
-                                       static_cast<int>(cfg.getDouble("som", "volume", 60)));
 
     // Unico atalho: abrir a tela. Todo o resto e feito pela tela.
     appHotkey_ = cfg.get("atalhos", "abrir_tela", "CTRL+MINUS");
@@ -211,8 +207,6 @@ void Controller::tick() {
     }
 
     const CombinationSnapshot snap = currentSnapshot();
-    // "Qualquer reboque": basta ter algo engatado no cavalo.
-    BlinkerSound::instance().update(paused_, !snap.joints.empty() && snap.joints[0].coupled);
     writeStatusIfNeeded(snap);
 
     // Painel dentro do jogo: copia por valor, porque ele desenha em outra thread.
@@ -233,8 +227,6 @@ void Controller::writeStatusIfNeeded(const CombinationSnapshot &snap) {
     for (const Joint &j : snap.joints) key += j.coupled ? '1' : '0';
     key += InputBackend::instance().deviceActive() ? 'a' : 'i';
     key += std::to_string(deferred_.size());
-    key += BlinkerSound::instance().enabled() ? 's' : 'n';
-    key += std::to_string(BlinkerSound::instance().volume());
 
     const unsigned long long now = GetTickCount64();
     if (key == lastStatusKey_ && now - lastStatusWriteMs_ < ipc::kHeartbeatMs) return;
@@ -272,8 +264,6 @@ StatusInfo Controller::buildStatusInfo(const CombinationSnapshot &snap) const {
     }
     info.appHotkey = appHotkey_;
     info.queuedCommands = deferred_.size();
-    info.blinkerSound = BlinkerSound::instance().enabled();
-    info.blinkerVolume = BlinkerSound::instance().volume();
     return info;
 }
 

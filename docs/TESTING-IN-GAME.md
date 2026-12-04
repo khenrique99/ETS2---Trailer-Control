@@ -42,7 +42,7 @@ back.
   keyboard go only to it (the truck gets nothing); the game keeps running behind.
 - **Esc**, **Fechar** or the same shortcut closes the panel. No mouse: **↑ ↓** pick the joint and
   **Enter** couples/uncouples.
-- **Som da seta** and **Volume** are in the strip at the bottom of the panel; **Diagnóstico** writes to `game.log.txt`.
+- **Diagnóstico** (panel footer) writes to `game.log.txt`. The turn-signal sound alarm now lives in Airbrake Audio.
 - The shortcut that opens the panel and the other options live in `trailer_control.ini`.
   `[tela] modo = externo` goes back to the separate window (`TrailerControl.exe`).
 
@@ -68,17 +68,13 @@ back.
 | 12 | On a B-double, do the same with joint 1 | Same as steps 9–10 | |
 | 13 | In **Configurações**, change the shortcut (e.g. Ctrl + F9), save, go back and use it | The window opens with the new shortcut; the header shows "Esc ou Ctrl + F9" | |
 | 14 | (Optional) In a **Convoy** session, repeat steps 9–10 | Works the same; note how other players see the loose trailer | |
-| 15 | With a trailer coupled, turn on the turn signal (and hazards) | One beep per light flash; it stops when you turn the signal off | |
-| 16 | In the window click **Som da seta** (the ✓ disappears) and turn the signal on | No sound; clicking again brings the beep back | |
-| 17 | With no trailer coupled, turn the signal on | No beep | |
-| 18 | Drag the volume bar (0–100) | A preview beep plays; the signal beep changes volume right away; 0 = muted | |
-| 19 | Edit `volume` under `[som]` in the `.ini` while the game is running | Applies within 1 s, no restart | |
-| 20 | Uncouple an internal joint (dolly/B-double) and look at the hoses between trailers | The hoses leave the loose trailer (they hang from the front one); they come back when you couple again | |
-| 21 | With the joint loose, drive the truck far away (hundreds of meters) | The game does not close; if it does, note the distance and send `game.log.txt` | |
-| 22 | With the panel open, move the mouse and press game keys (W, A, S, D, arrows) | The panel cursor appears and follows the mouse; the truck and camera do not react | |
-| 23 | Click **Desengatar** on joint 0 in the panel | Works like the external app; the panel stays open and the row turns "Solta" | |
-| 24 | Close with **Esc**, **Fechar** and **Ctrl + -** (once each) | The panel goes away and the mouse turns the camera again; no key stays "stuck" | |
-| 25 | Open the panel with the game in **fullscreen**, **windowed** and **borderless**; change the resolution | Shows in all three; the size follows the resolution | |
+| 15 | Edit `abrir_tela` under `[atalhos]` in the `.ini` while the game is running | Applies within 1 s, no restart | |
+| 16 | Uncouple an internal joint (dolly/B-double) and look at the hoses between trailers | The hoses leave the loose trailer (they hang from the front one); they come back when you couple again | |
+| 17 | With the joint loose, drive the truck far away (hundreds of meters) | The game does not close; if it does, note the distance and send `game.log.txt` | |
+| 18 | With the panel open, move the mouse and press game keys (W, A, S, D, arrows) | The panel cursor appears and follows the mouse; the truck and camera do not react | |
+| 19 | Click **Desengatar** on joint 0 in the panel | Works like the external app; the panel stays open and the row turns "Solta" | |
+| 20 | Close with **Esc**, **Fechar** and **Ctrl + -** (once each) | The panel goes away and the mouse turns the camera again; no key stays "stuck" | |
+| 21 | Open the panel with the game in **fullscreen**, **windowed** and **borderless**; change the resolution | Shows in all three; the size follows the resolution | |
 
 Also note anything **unexpected**: trailer "jumping", weird physics, freezes, trailers
 disappearing, warnings when delivering the cargo, the window not showing over the game, etc.

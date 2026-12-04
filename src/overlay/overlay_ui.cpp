@@ -1,12 +1,8 @@
 #include "overlay_ui.h"
 
-#include "blinker_sound.h"
 #include "controller.h"
-#include "shared/ini_edit.h"
-#include "shared/ipc.h"
 
 #include <windows.h>
-#include <mmsystem.h>
 
 #include <algorithm>
 #include <cctype>
@@ -210,32 +206,6 @@ void selectJoint(Context &ctx, int idx) {
     Controller::instance().enqueue("selecionar " + std::to_string(idx));
 }
 
-// Grava uma chave de [som] no .ini (o plugin recarrega sozinho; o comando so acelera).
-bool writeSoundSetting(Context &ctx, const char *key, const std::string &value) {
-    const std::wstring path = Controller::configPath();
-    std::string txt;
-    if (!ipc::readAll(path, txt)) {
-        setLocalMessage(ctx, "Não achei o trailer_control.ini ao lado da DLL.", false);
-        return false;
-    }
-    if (!ipc::writeAtomic(path, ini::apply(txt, {{"som", key, value}}))) {
-        setLocalMessage(ctx, "Não consegui gravar o trailer_control.ini (pasta protegida?).", false);
-        return false;
-    }
-    Controller::instance().enqueue("recarregar");
-    return true;
-}
-
-void previewBeep(int volume) {
-    static std::vector<std::uint8_t> wav; // precisa viver enquanto toca (SND_MEMORY assincrono)
-    if (volume <= 0) {
-        PlaySoundW(nullptr, nullptr, 0);
-        return;
-    }
-    wav = makeBlinkerBeepWav(volume);
-    PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
-}
-
 // "CTRL+MINUS" -> "Ctrl + -"
 std::string prettyHotkey(const std::string &combo) {
     std::string out, tok;
@@ -436,51 +406,6 @@ void paintMessage(const Painter &p, const Context &ctx, const Rect &r, const Ove
     text(p, p.f.bold, msg, Rect{r.x + p.S(14), r.y, r.w - p.S(28), r.h}, ok ? kGreen : kRed);
 }
 
-// Faixa do alarme da seta: liga/desliga + volume de 0 a 100 (clique ou arraste na barra).
-void paintSoundStrip(const Painter &p, Context &ctx, const Rect &r, const OverlayState &st) {
-    fillRound(p, r, p.S(10), kWhite);
-    strokeRound(p, r, p.S(10), kBorder);
-    const bool on = ctx.soundOnLocal >= 0 ? ctx.soundOnLocal != 0 : st.info.blinkerSound;
-    const float bh = p.S(32), by = r.y + (r.h - bh) / 2;
-    if (button(p, 6, Rect{r.x + p.S(10), by, p.S(150), bh}, on ? "Som da seta: ligado" : "Som da seta: desligado",
-               true, BtnStyle::Secondary)) {
-        if (writeSoundSetting(ctx, "alarme_seta", on ? "0" : "1")) {
-            ctx.soundOnLocal = on ? 0 : 1;
-            ctx.soundLocalAt = GetTickCount64();
-            setLocalMessage(ctx, on ? "Som da seta desligado." : "Som da seta ligado.", true);
-        }
-    }
-
-    const int committed = ctx.volumeLocal >= 0 ? ctx.volumeLocal : st.info.blinkerVolume;
-    const int vol = ctx.volumeDraft >= 0 ? ctx.volumeDraft : committed;
-    text(p, p.f.regular, "Volume", Rect{r.x + p.S(176), r.y, p.S(60), r.h}, kMuted);
-    const float tx = r.x + p.S(240), tw = std::max(p.S(60), r.w - p.S(240) - p.S(70));
-    const float cy = r.y + r.h / 2;
-    const Rect track{tx, cy - p.S(3), tw, p.S(6)};
-    fillRound(p, track, p.S(3), kGraySoft);
-    const ImU32 fillColor = on ? kAccent : kGray;
-    if (vol > 0) fillRound(p, Rect{tx, cy - p.S(3), tw * static_cast<float>(vol) / 100.0f, p.S(6)}, p.S(3), fillColor);
-    const float kx = tx + tw * static_cast<float>(vol) / 100.0f, kr = p.S(9);
-    p.dl->AddCircleFilled(ImVec2(kx, cy), kr, kWhite, 24);
-    p.dl->AddCircle(ImVec2(kx, cy), kr, fillColor, 24, p.S(2));
-
-    const float k = p.S(2);
-    const HitState h = hit(7, Rect{tx - kr, r.y + k, tw + 2 * kr, r.h - 2 * k});
-    if (h.held) {
-        const float t = (ImGui::GetIO().MousePos.x - tx) / std::max(1.0f, tw);
-        ctx.volumeDraft = std::clamp(static_cast<int>(t * 100.0f + 0.5f), 0, 100);
-    } else if (ctx.volumeDraft >= 0) {
-        const int v = ctx.volumeDraft;
-        ctx.volumeDraft = -1;
-        if (writeSoundSetting(ctx, "volume", std::to_string(v))) {
-            ctx.volumeLocal = v;
-            ctx.soundLocalAt = GetTickCount64();
-            previewBeep(v);
-        }
-    }
-    text(p, p.f.bold, std::to_string(vol), Rect{tx + tw + p.S(16), r.y, p.S(48), r.h}, on ? kText : kMuted);
-}
-
 void paintFooter(const Painter &p, Context &ctx, const Rect &r, const OverlayState &st) {
     const StatusInfo &info = st.info;
     float x = r.x + r.w;
@@ -534,18 +459,12 @@ void updatePending(Context &ctx, const OverlayState &st) {
         }
     }
     if (!ctx.localMessage.empty() && now - ctx.localMessageAt > kLocalMessageMs) ctx.localMessage.clear();
-    if (ctx.soundOnLocal >= 0 || ctx.volumeLocal >= 0) {
-        if (now - ctx.soundLocalAt > 2500) {
-            ctx.soundOnLocal = -1;
-            ctx.volumeLocal = -1;
-        }
-    }
     const int count = static_cast<int>(st.snap.joints.size());
     if (count > 0) {
         if (ctx.selected >= count) ctx.selected = count - 1;
         // Segue a selecao feita por outros meios (atalhos antigos, app externo).
         if (st.info.selectedJoint >= 0 && st.info.selectedJoint < count && ctx.keyNav.load() == 0 &&
-            ctx.selected != st.info.selectedJoint && now - ctx.soundLocalAt > 600)
+            ctx.selected != st.info.selectedJoint)
             ctx.selected = st.info.selectedJoint;
     }
 }
@@ -622,10 +541,8 @@ void draw(const OverlayState &st, Context &ctx, const Fonts &fonts, float scale)
 
     const float m = p.S(20);
     const float footerH = p.S(52);
-    const float stripH = p.S(52);
     const Rect footer{win.x + m, win.y + h - footerH, w - 2 * m, footerH};
-    const Rect strip{win.x + m, footer.y - stripH, w - 2 * m, stripH - p.S(8)};
-    const Rect content{win.x + m, win.y + p.S(56) + m, w - 2 * m, h - p.S(56) - m - footerH - p.S(6) - stripH};
+    const Rect content{win.x + m, win.y + p.S(56) + m, w - 2 * m, h - p.S(56) - m - footerH - p.S(6)};
 
     const Rect combo{content.x, content.y, content.w, p.S(150)};
     paintCombination(p, ctx, combo, st);
@@ -634,7 +551,6 @@ void draw(const OverlayState &st, Context &ctx, const Fonts &fonts, float scale)
                       content.h - combo.h - p.S(14) - msgH - p.S(12)};
     paintJoints(p, ctx, joints, st);
     paintMessage(p, ctx, Rect{content.x, joints.y + joints.h + p.S(12), content.w, msgH}, st);
-    paintSoundStrip(p, ctx, strip, st);
     paintFooter(p, ctx, footer, st);
 
     ImGui::PopFont();

@@ -32,12 +32,6 @@ struct Context {
     bool localOk = true;
     unsigned long long localMessageAt = 0;
 
-    // Barra de volume enquanto arrasta (-1 = nenhum) e valores locais ate o plugin confirmar.
-    int volumeDraft = -1;
-    int volumeLocal = -1;
-    int soundOnLocal = -1;
-    unsigned long long soundLocalAt = 0;
-
     bool closeRequested = false;
 
     // Teclado (thread da janela -> thread de render): +1 baixo, -1 cima, ENTER ativa.
