@@ -1,4 +1,4 @@
-# Trailer Control 1.0.0 — guia de teste no jogo
+# Trailer Control 1.1.0 — guia de teste no jogo
 
 **🇧🇷 Português** · [🇺🇸 English](TESTING-IN-GAME.md)
 

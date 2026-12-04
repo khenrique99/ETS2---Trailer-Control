@@ -54,9 +54,17 @@ struct Palette {
     Color gray{255, 140, 149, 159};
     Color graySoft{255, 234, 238, 242};
     Color selected{255, 232, 240, 254};
-    Color truck{255, 37, 99, 235};
-    Color trailer{255, 71, 85, 105};
+    Color truck{255, 255, 255, 255};
+    Color truckOutline{255, 150, 158, 168}; // cabine branca precisa de contorno sobre o card branco
+    Color trailer{255, 40, 40, 40};
     Color dolly{255, 180, 120, 0};
+    // desenho dos veiculos
+    Color chassis{255, 52, 60, 74};
+    Color tyre{255, 31, 35, 40};
+    Color hub{255, 176, 184, 194};
+    Color glass{255, 214, 230, 255};
+    Color headlight{255, 255, 214, 102};
+    Color trailerDark{255, 22, 22, 22};
 };
 const Palette P;
 
@@ -70,6 +78,7 @@ enum HitId {
     kHitRowAction = 1000, // + indice da articulacao
     kHitRow = 2000,       // + indice
     kHitNode = 3000,      // + indice
+    kHitScenario = 4000,  // + indice (so na demonstracao)
 };
 
 struct Hit {
@@ -299,6 +308,14 @@ void setDemo(bool on) {
     g.source->poll(g.state);
 }
 
+void setScenario(int index) {
+    g.source->setScenario(index);
+    g.pending.clear();
+    g.localMessage.clear();
+    g.selected = 0;
+    g.source->poll(g.state);
+}
+
 // Devolve o foco ao jogo e tira a tela da frente (Esc, Ctrl + - ou depois de um comando).
 void returnToGame() {
     if (g.gameHwnd && IsWindow(g.gameHwnd)) {
@@ -390,6 +407,102 @@ void paintWaiting(Graphics &gr, const RectF &area) {
     button(gr, RectF(cx + S(212), y, S(150), S(38)), L"Abrir pasta", kHitFolder, true, BtnStyle::Secondary);
 }
 
+// ------------------------------------------------------------------ veiculos (vista lateral)
+// A frente do cavalo aponta para a esquerda. Alturas em pixels fixos; posicoes horizontais em
+// fracao da largura da unidade, para a mesma forma servir em qualquer largura.
+
+struct VehicleGeo {
+    float x, w;     // faixa horizontal da unidade
+    float chassisY; // linha do chassi: e onde as articulacoes se ligam
+    float groundY;
+};
+
+// Peso de largura relativo de cada tipo (carreta e bem mais comprida que o cavalo e o dolly).
+float unitWeight(const std::wstring &kind) {
+    if (kind == L"cavalo") return 1.0f;
+    if (kind == L"dolly") return 0.7f;
+    return 1.9f;
+}
+
+void drawWheel(Graphics &gr, float cx, float groundY, float r) {
+    SolidBrush tyre(P.tyre);
+    gr.FillEllipse(&tyre, cx - r, groundY - 2 * r, 2 * r, 2 * r);
+    SolidBrush hub(P.hub);
+    const float h = r * 0.45f;
+    gr.FillEllipse(&hub, cx - h, groundY - r - h, 2 * h, 2 * h);
+}
+
+void drawAxles(Graphics &gr, const VehicleGeo &v, std::initializer_list<float> fractions, float maxR) {
+    const float r = std::min(S(9), v.w * maxR);
+    for (const float f : fractions) drawWheel(gr, v.x + f * v.w, v.groundY, r);
+}
+
+void drawTruck(Graphics &gr, const VehicleGeo &v) {
+    auto X = [&](float f) { return v.x + f * v.w; };
+    const float yc = v.chassisY;
+
+    fillRound(gr, RectF(X(0.04f), yc - S(3), v.w * 0.96f, S(7)), S(2), P.chassis);
+    fillRound(gr, RectF(X(0.54f), yc + S(4), v.w * 0.08f, S(8)), S(3), P.chassis); // tanque
+    fillRound(gr, RectF(X(0.66f), yc - S(7), v.w * 0.30f, S(5)), S(2), P.tyre);    // quinta roda
+
+    const PointF cab[] = {{X(0.0f), yc - S(2)},   {X(0.0f), yc - S(30)}, {X(0.07f), yc - S(50)},
+                          {X(0.52f), yc - S(50)}, {X(0.52f), yc - S(2)}};
+    SolidBrush cabBrush(P.truck);
+    gr.FillPolygon(&cabBrush, cab, 5);
+    Pen outline(P.truckOutline, S(1.2f));
+    outline.SetLineJoin(LineJoinRound);
+    gr.DrawPolygon(&outline, cab, 5);
+
+    const PointF win[] = {{X(0.08f), yc - S(28)}, {X(0.12f), yc - S(44)}, {X(0.31f), yc - S(44)}, {X(0.31f), yc - S(28)}};
+    SolidBrush glass(P.glass);
+    gr.FillPolygon(&glass, win, 4);
+    gr.DrawPolygon(&outline, win, 4);
+
+    Pen door(P.truckOutline, S(1));
+    gr.DrawLine(&door, X(0.38f), yc - S(46), X(0.38f), yc - S(6));
+    fillRound(gr, RectF(X(0.0f), yc - S(13), std::max(S(3), v.w * 0.035f), S(5)), S(1), P.headlight);
+
+    drawAxles(gr, v, {0.20f, 0.74f, 0.90f}, 0.075f);
+}
+
+// Graneleiro generico: carroceria com nervuras. Se atras vem outra carreta (bitrem) leva a quinta
+// roda na traseira; se vem dolly, nao.
+void drawGrainTrailer(Graphics &gr, const VehicleGeo &v, bool rearFifthWheel) {
+    auto X = [&](float f) { return v.x + f * v.w; };
+    const float yc = v.chassisY;
+
+    fillRound(gr, RectF(X(0.0f), yc - S(3), v.w, S(7)), S(2), P.chassis);
+
+    const float bodyEnd = rearFifthWheel ? 0.76f : 0.985f;
+    const RectF body(X(0.02f), yc - S(50), v.w * (bodyEnd - 0.02f), S(46));
+    fillRound(gr, body, S(4), P.trailer);
+    Pen rib(Color(70, 255, 255, 255), S(1));
+    const int ribs = std::max(3, static_cast<int>(body.Width / S(18)));
+    for (int i = 1; i < ribs; ++i) {
+        const float rx = body.X + body.Width * static_cast<float>(i) / static_cast<float>(ribs);
+        gr.DrawLine(&rib, rx, body.Y + S(8), rx, body.Y + body.Height - S(4));
+    }
+    fillRound(gr, RectF(body.X, body.Y, body.Width, S(5)), S(2), P.trailerDark);
+
+    fillRound(gr, RectF(X(0.03f), yc + S(4), S(6), S(4)), S(1), P.tyre); // pino-rei
+    if (rearFifthWheel) fillRound(gr, RectF(X(0.78f), yc - S(7), v.w * 0.20f, S(5)), S(2), P.tyre);
+
+    drawAxles(gr, v, {0.60f, 0.75f, 0.90f}, 0.06f);
+}
+
+// Dolly: lanca na frente, quinta roda em cima (recebe o pino-rei da carreta de tras).
+void drawDolly(Graphics &gr, const VehicleGeo &v) {
+    auto X = [&](float f) { return v.x + f * v.w; };
+    const float yc = v.chassisY;
+
+    Pen drawbar(P.chassis, S(3));
+    gr.DrawLine(&drawbar, X(0.0f), yc + S(0.5f), X(0.42f), yc + S(0.5f));
+    fillRound(gr, RectF(X(0.34f), yc - S(3), v.w * 0.66f, S(7)), S(2), P.dolly);
+    fillRound(gr, RectF(X(0.46f), yc - S(9), v.w * 0.50f, S(6)), S(2), P.tyre);
+
+    drawAxles(gr, v, {0.58f, 0.84f}, 0.11f);
+}
+
 void paintCombination(Graphics &gr, const RectF &card) {
     const GameState &s = g.state;
     fillRound(gr, card, S(10), P.card);
@@ -404,40 +517,48 @@ void paintCombination(Graphics &gr, const RectF &card) {
 
     const size_t n = s.units.size();
     if (n == 0) return;
-    const float top = card.Y + S(52);
-    const float boxH = S(66);
-    const float gap = S(46);
-    const float avail = card.Width - S(40);
-    float boxW = (avail - gap * static_cast<float>(n - 1)) / static_cast<float>(n);
-    boxW = std::min(boxW, S(190));
-    const float totalW = boxW * static_cast<float>(n) + gap * static_cast<float>(n - 1);
+    const float gap = n > 4 ? S(38) : S(46);
+    const float avail = card.Width - S(40) - gap * static_cast<float>(n - 1);
+    float weights = 0;
+    for (const UnitView &u : s.units) weights += unitWeight(u.kind);
+    const float unit = std::min(avail / weights, S(120));
+    const float totalW = unit * weights + gap * static_cast<float>(n - 1);
     float x = card.X + (card.Width - totalW) / 2;
+
+    const float groundY = card.Y + S(52) + S(74);
+    const float chassisY = groundY - S(17);
+
+    // chao
+    Pen road(P.border, S(2));
+    gr.DrawLine(&road, card.X + S(20), groundY + S(1), card.X + card.Width - S(20), groundY + S(1));
 
     std::vector<RectF> boxes;
     for (size_t i = 0; i < n; ++i) {
         const UnitView &u = s.units[i];
-        const RectF r(x, top, boxW, boxH);
-        boxes.push_back(r);
-        const Color strip = u.kind == L"cavalo" ? P.truck : u.kind == L"dolly" ? P.dolly : P.trailer;
-        fillRound(gr, r, S(8), P.bg);
-        strokeRound(gr, r, S(8), P.border);
-        fillRound(gr, RectF(r.X, r.Y, r.Width, S(6)), S(3), strip);
-        text(gr, unitLabel(u.index), RectF(r.X + S(10), r.Y + S(12), r.Width - S(20), S(22)), S(13.5f), P.text,
-             true, Align::Center);
-        text(gr, u.name, RectF(r.X + S(8), r.Y + S(34), r.Width - S(16), S(20)), S(11.5f), P.muted, false,
-             Align::Center);
-        // rodas
-        SolidBrush wheel(P.text);
-        const float wd = S(12);
-        gr.FillEllipse(&wheel, r.X + r.Width * 0.22f - wd / 2, r.Y + boxH - wd / 2, wd, wd);
-        gr.FillEllipse(&wheel, r.X + r.Width * 0.78f - wd / 2, r.Y + boxH - wd / 2, wd, wd);
-        x += boxW + gap;
+        const float w = unit * unitWeight(u.kind);
+        const VehicleGeo v{x, w, chassisY, groundY};
+        boxes.push_back(RectF(x, chassisY, w, 0));
+
+        if (u.kind == L"cavalo") {
+            drawTruck(gr, v);
+        } else if (u.kind == L"dolly") {
+            drawDolly(gr, v);
+        } else {
+            const bool nextIsTrailer = i + 1 < n && s.units[i + 1].kind != L"dolly";
+            drawGrainTrailer(gr, v, nextIsTrailer);
+        }
+
+        const float labelW = w + gap - S(8);
+        const float lx = x + w / 2 - labelW / 2;
+        text(gr, unitLabel(u.index), RectF(lx, groundY + S(8), labelW, S(20)), S(13.5f), P.text, true, Align::Center);
+        text(gr, u.name, RectF(lx, groundY + S(27), labelW, S(18)), S(11.5f), P.muted, false, Align::Center);
+        x += w + gap;
     }
 
     for (size_t i = 0; i + 1 < boxes.size() && i < s.joints.size(); ++i) {
         const JointView &j = s.joints[i];
         const float x1 = boxes[i].X + boxes[i].Width, x2 = boxes[i + 1].X;
-        const float cy = top + boxH / 2;
+        const float cy = chassisY + S(0.5f);
         const float cx = (x1 + x2) / 2;
         const Color c = jointPending(j.index) ? P.amber : (j.coupled ? P.green : P.red);
         Pen line(c, S(3));
@@ -457,6 +578,21 @@ void paintCombination(Graphics &gr, const RectF &card) {
         text(gr, std::to_wstring(j.index), RectF(cx - rad, cy - rad, rad * 2, rad * 2), S(12), P.headerText, true,
              Align::Center);
         addHit(RectF(cx - rad - S(6), cy - rad - S(6), (rad + S(6)) * 2, (rad + S(6)) * 2), kHitNode + j.index);
+    }
+}
+
+// Demonstracao: um botao por composicao, para ver cada situacao sem abrir o jogo.
+void paintScenarios(Graphics &gr, const RectF &r) {
+    const int count = g.source->scenarioCount();
+    if (count <= 0) return;
+    const float labelW = S(76), gap = S(8);
+    text(gr, L"Situação:", RectF(r.X + S(4), r.Y, labelW, r.Height), S(12.5f), P.muted, true);
+    const float btnW = std::min(S(104), (r.Width - labelW - gap * static_cast<float>(count)) / static_cast<float>(count));
+    float x = r.X + labelW;
+    for (int i = 0; i < count; ++i) {
+        button(gr, RectF(x, r.Y + S(2), btnW, r.Height - S(4)), g.source->scenarioLabel(i), kHitScenario + i, true,
+               i == g.source->scenario() ? BtnStyle::Primary : BtnStyle::Secondary);
+        x += btnW + gap;
     }
 }
 
@@ -604,11 +740,16 @@ void paint(HDC hdc, const RECT &rc) {
     if (!live) {
         paintWaiting(gr, content);
     } else {
-        const RectF combo(content.X, content.Y, content.Width, S(150));
+        const RectF combo(content.X, content.Y, content.Width, S(184));
         paintCombination(gr, combo);
         const float msgH = S(40);
-        const RectF joints(content.X, combo.Y + combo.Height + S(14), content.Width,
-                           content.Height - combo.Height - S(14) - msgH - S(12));
+        float next = combo.Y + combo.Height + S(10);
+        if (g.source->scenarioCount() > 0) {
+            const float barH = S(34);
+            paintScenarios(gr, RectF(content.X, next, content.Width, barH));
+            next += barH + S(10);
+        }
+        const RectF joints(content.X, next, content.Width, content.Y + content.Height - msgH - S(12) - next);
         paintJoints(gr, joints);
         paintMessage(gr, RectF(content.X, joints.Y + joints.Height + S(12), content.Width, msgH));
     }
@@ -633,6 +774,7 @@ void onClick(int id) {
     else if (id == kHitSettings) openSettings();
     else if (id >= kHitRowAction && id < kHitRow) toggleJoint(id - kHitRowAction);
     else if (id >= kHitRow && id < kHitNode) selectJoint(id - kHitRow, true);
+    else if (id >= kHitScenario) setScenario(id - kHitScenario);
     else if (id >= kHitNode) selectJoint(id - kHitNode, true);
     InvalidateRect(g.hwnd, nullptr, FALSE);
 }
@@ -703,7 +845,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO: {
         auto *mmi = reinterpret_cast<MINMAXINFO *>(lp);
         mmi->ptMinTrackSize.x = static_cast<LONG>(S(720));
-        mmi->ptMinTrackSize.y = static_cast<LONG>(S(520));
+        mmi->ptMinTrackSize.y = static_cast<LONG>(S(580));
         return 0;
     }
     case WM_SIZE:
@@ -826,6 +968,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
     g.prefs.load();
     g.source = demo ? std::unique_ptr<Source>(std::make_unique<DemoSource>())
                     : std::unique_ptr<Source>(std::make_unique<PluginSource>());
+    // "--scenario N" (so com --demo): abre direto numa composicao da demonstracao.
+    if (demo) {
+        if (const wchar_t *sc = wcsstr(cmdLine, L"--scenario")) {
+            setScenario(static_cast<int>(wcstol(sc + 10 + (sc[10] == L'=' ? 1 : 0), nullptr, 10)));
+        }
+    }
     g.source->poll(g.state);
 
     WNDCLASSEXW wc{sizeof(wc)};
@@ -838,7 +986,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int show) {
     RegisterClassExW(&wc);
 
     const UINT dpi = GetDpiForSystem();
-    const int w = MulDiv(860, static_cast<int>(dpi), 96), h = MulDiv(640, static_cast<int>(dpi), 96);
+    const int w = MulDiv(860, static_cast<int>(dpi), 96), h = MulDiv(760, static_cast<int>(dpi), 96);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Trailer Control", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                                 CW_USEDEFAULT, w, h, nullptr, nullptr, inst, nullptr);
     if (!hwnd) return 1;
