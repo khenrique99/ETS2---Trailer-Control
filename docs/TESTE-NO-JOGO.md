@@ -38,7 +38,7 @@ resultado.
   teclado vão só para ele (o caminhão não recebe nada); o jogo continua rodando atrás.
 - **Esc**, **Fechar** ou o próprio atalho fecham o painel. Sem mouse: **↑ ↓** escolhem a
   articulação e **Enter** engata/desengata.
-- **Diagnóstico** (rodapé do painel) escreve no `game.log.txt`. O alarme sonoro da seta agora é do Airbrake Audio.
+- **Diagnóstico** (rodapé do painel) escreve no `game.log.txt`. O alarme sonoro da seta agora é do Trailer Sounds (o antigo Airbrake Audio).
 - O atalho que abre o painel e as demais opções ficam no `trailer_control.ini`.
   `[tela] modo = externo` volta para a janela separada (`TrailerControl.exe`).
 

@@ -42,7 +42,7 @@ back.
   keyboard go only to it (the truck gets nothing); the game keeps running behind.
 - **Esc**, **Fechar** or the same shortcut closes the panel. No mouse: **↑ ↓** pick the joint and
   **Enter** couples/uncouples.
-- **Diagnóstico** (panel footer) writes to `game.log.txt`. The turn-signal sound alarm now lives in Airbrake Audio.
+- **Diagnóstico** (panel footer) writes to `game.log.txt`. The turn-signal sound alarm now lives in Trailer Sounds (formerly Airbrake Audio).
 - The shortcut that opens the panel and the other options live in `trailer_control.ini`.
   `[tela] modo = externo` goes back to the separate window (`TrailerControl.exe`).
 

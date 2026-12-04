@@ -6,9 +6,9 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 ## [Unreleased]
 ### Removido
 - **Alarme sonoro da seta** (`[som]` no `.ini` e a faixa "Som da seta" na tela): foi para o
-  [Airbrake Audio](https://github.com/khenrique99/ETS2---Airbrake-Audio), que agora concentra os
-  sons. Lá ele usa o motor de áudio do plugin e tem aba própria (`[blinker]` no
-  `airbrake_audio.ini`). Quem usava, instale o Airbrake Audio atualizado; um `[som]` antigo no
+  [Trailer Sounds](https://github.com/khenrique99/ETS2---Trailer-Sounds) (o antigo Airbrake Audio),
+  que agora concentra os sons. Lá ele usa o motor de áudio do plugin e tem aba própria (`[blinker]`
+  no `trailer_sounds.ini`). Quem usava, instale o Trailer Sounds atualizado; um `[som]` antigo no
   `trailer_control.ini` é ignorado. O Trailer Control fica só com engate e desengate.
 
 ## [0.4.0-beta.1] - 2026-11-27
