@@ -6,6 +6,26 @@ rodotrês, HCT — do jogo original e de mods.
 
 Repositório: https://github.com/khenrique99/ETS2---Trailer-Control (privado)
 
+## Equipe
+
+| Papel | Quem executa | Faz | Fala com o Kelvin? |
+|---|---|---|---|
+| **Gerente** | a sessão principal | entende o pedido, planeja, delega, confere e apresenta | sim, é o único |
+| **Engenheiro** | agente `engenheiro` | implementa e corrige, com teste | não |
+| **Testador** | agente `testador` | prova que funciona e que a arquitetura foi respeitada | não |
+| **Commit** | agente `commit` | cria os commits (e o push, se pedido) | não |
+| **Release** | agente `release-standard` | tags, releases e o padrão que o site lê | não |
+
+Se você foi criado como agente, siga só o seu papel em `.claude/agents/`. Se o Kelvin conversa com você, você é o **Gerente**.
+Tudo em **português do Brasil**, curto e direto.
+
+**Fluxo:** entender (no máximo 3 perguntas, com sugestão) → resolver sozinho o que é pequeno → delegar ao `engenheiro` com
+objetivo, pedido nas palavras do Kelvin, arquivos, critérios de aceite e o que fica fora → conferir com o `testador` (até 2 ciclos) →
+apresentar o que mudou, como testar e o que **não** foi verificado → commit só quando o Kelvin pedir. Um agente escreve por vez.
+
+**Padrão de código:** DDD em camadas em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e regras em [`docs/CLEAN_CODE.md`](docs/CLEAN_CODE.md).
+Trabalho direto na `dev`, sem criar branch a não ser que o Kelvin peça.
+
 ---
 
 ## 1. Regras inegociáveis
@@ -23,10 +43,7 @@ Repositório: https://github.com/khenrique99/ETS2---Trailer-Control (privado)
 | Branch | Uso |
 |---|---|
 | `main` | Estável, só recebe promoções da `dev`. **Nunca** contém `CLAUDE.md` nem `.claude/`. Cada promoção vira a tag `vX.Y.Z+ets2.A.B.x` (ver §1.4). |
-| `dev` | Integração. Onde ficam `CLAUDE.md` e `.claude/`. Todo trabalho parte daqui. |
-| `feature/<nome>` | Funcionalidade nova, criada a partir da `dev`. |
-| `fix/<nome>` | Correção, a partir da `dev`. |
-| `re/<alvo>` | Pesquisa de engenharia reversa (ex.: `re/trailer-chain-struct`). |
+| `dev` | Integração. Onde ficam `CLAUDE.md` e `.claude/`. Todo trabalho é feito nela. |
 
 - Nunca commitar direto na `main`. Nunca dar `push --force` na `main` ou na `dev`.
 - Promover `dev → main` **somente** com `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x`
@@ -47,7 +64,7 @@ Corpo (opcional) explica o **porquê**. Um commit = uma mudança lógica, compil
 
 ### 1.4 Versionamento
 SemVer. `0.x` enquanto o backend de memória for experimental. Atualizar `CHANGELOG.md`
-(seção `Unreleased`) em todo PR para a `dev`; vira `[X.Y.Z]` na promoção.
+(seção `Unreleased`) a cada mudança na `dev`; vira `[X.Y.Z]` na promoção.
 
 **Fonte da versão:** `project(... VERSION x.y.z)` no `CMakeLists.txt`, mais `set(TC_RELEASE_SUFFIX "")`
 (`""` = estável; `"-experimental"` = pré-lançamento). `build.ps1` e `publish-release.ps1` leem os dois.
@@ -64,7 +81,7 @@ skill `release-standard`, `.claude/skills/release-standard/SKILL.md`):
   modelo em `docs/release-notes-TEMPLATE.md`.
 - **Nunca** renomear nem apagar tag ou asset de release publicada. Em 2026-12-04 o Kelvin pediu o reinício do
   histórico: as releases `0.x` foram apagadas e a `v1.0.0+ets2.1.62.x` é a primeira; daqui em diante a regra vale.
-- Fluxo estável: PR na `dev` → `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x -Push` → `scripts/build.ps1`
+- Fluxo estável: commit na `dev` → `scripts/promote-to-main.ps1 -Version X.Y.Z -Game 1.62.x -Push` → `scripts/build.ps1`
   na `main` → `scripts/publish-release.ps1 -Game 1.62.x -NotesFile docs\release-notes-X.Y.Z.md`.
   Experimental: `TC_RELEASE_SUFFIX "-experimental"`, build e `publish-release.ps1 -Game 1.62.x -Branch dev -NotesFile ...`.
 
@@ -114,12 +131,8 @@ skill `release-standard`, `.claude/skills/release-standard/SKILL.md`):
 - Lógica pura (classificação de reboques, montagem das articulações, parser de `.ini`,
   parser de padrão AOB, seleção de backend) tem teste unitário em `tests/` (alvo CMake
   separado, sem depender do jogo; usar doctest/Catch2 via FetchContent).
-- Toda mudança no backend de memória precisa de roteiro de teste manual no PR (composição,
+- Toda mudança no backend de memória precisa de roteiro de teste manual registrado (composição,
   versão do jogo, resultado) — ver §4.
-
-### 2.5 Pull requests
-- PR de `feature/*`, `fix/*`, `re/*` → `dev`. Descrição: o quê, por quê, como testou.
-- Build Release limpa + testes unitários passando antes de abrir.
 
 ---
 
@@ -156,7 +169,7 @@ Backends em ordem de preferência: `InputBackend` (oficial) → `MemoryBackend`.
 - Saves de teste versionados em `tests/saves/` (perfil com: carreta simples, bitrem,
   rodotrem com dolly, rodotrês, HCT, e um reboque de mod popular).
 
-### Matriz de teste manual (preencher no PR)
+### Matriz de teste manual (preencher a cada mudança no backend)
 | Composição | Articulação | Desengatar | Engatar | Save/Load ok | Obs |
 |---|---|---|---|---|---|
 | Simples | cavalo | | | | |
@@ -234,14 +247,8 @@ Objetivo: entender como o jogo representa a corrente de reboques.
 
 ---
 
-## 6. Como o Claude deve trabalhar aqui
-- Ler este arquivo inteiro antes de começar; seguir a fase atual do roadmap.
-- Trabalhar sempre em branch a partir da `dev`; marcar itens do roadmap ao concluir.
-- Achados de RE: primeiro documentar em `docs/re/` (com evidência), depois codificar.
-- Não afirmar que algo funciona no jogo sem teste real registrado; dizer claramente o que
-  foi só compilado e o que foi testado.
-- Respeitar §1.1 em **todo** commit e PR.
-
-@.claude/principles.md
-
-@.claude/project.md
+## 6. Como trabalhar aqui
+- Ler este arquivo antes de começar e seguir a seção "Equipe".
+- Achados de RE: primeiro documentar em `docs/re/` (com evidência), depois codificar; marcar o roadmap ao concluir.
+- Não afirmar que algo funciona no jogo sem teste real registrado.
+- Respeitar §1.1 em **todo** commit.
