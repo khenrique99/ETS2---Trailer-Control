@@ -26,6 +26,7 @@ std::string trim(const std::string &s) {
 bool Config::load(const std::wstring &path) {
     std::ifstream in(path);
     if (!in) return false;
+    loaded_ = true;
 
     std::string line, section;
     while (std::getline(in, line)) {

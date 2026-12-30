@@ -6,6 +6,7 @@ nunca binários, dumps, bancos do Ghidra/IDA ou código descompilado do jogo (is
 
 | Versão do jogo | Arquivo | Estado |
 |---|---|---|
+| **1.62.4.2** (Steam, x64) | [structures-1.62.4.2.md](structures-1.62.4.2.md) | conferido por análise estática e testado no jogo (ver "Teste no jogo" no arquivo) |
 | **1.62.3.3** (Steam, x64) | [structures-1.62.3.3.md](structures-1.62.3.3.md) | mapeado por análise estática; **falta validar no jogo** |
 
 ## Como reproduzir

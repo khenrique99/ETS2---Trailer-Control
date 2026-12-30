@@ -3,9 +3,14 @@
 #include "log.h"
 #include "trailer_registry.h"
 
+#include <MinHook.h>
+#include <intrin.h>
 #include <windows.h>
-#include <psapi.h>
 
+#include <psapi.h> // exige windows.h antes
+
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +22,7 @@ namespace tc {
 
 // ---------------------------------------------------------------------------------------------
 // Tabela por versao do jogo. Enderecos sao RVAs (relativos a base do eurotrucks2.exe).
-// Fonte: docs/re/structures-1.62.3.3.md
+// Fontes: docs/re/structures-1.62.3.3.md e docs/re/structures-1.62.4.2.md
 // ---------------------------------------------------------------------------------------------
 struct MemoryBackend::Layout {
     const char *exeVersion;
@@ -52,6 +57,40 @@ struct MemoryBackend::Layout {
     unsigned char sigClearHoses[16];
     unsigned char sigBuildHoses[16];
     unsigned char sigChainLength[16];
+
+    // Pes de apoio. rvaSetLegs == 0: versao sem este mapa, os pes nao sao mexidos.
+    std::uint32_t offStaticLegs;  // reboque -> byte: o modelo troca pecas brace_on/brace_off
+    std::uint32_t offSupportBody; // reboque -> corpo fisico do apoio (0 = nao tem)
+    std::uint32_t offSupportOn;   // reboque -> byte: apoio fisico ligado
+    std::uint32_t vtSlotLegs;     // vtable do reboque: void f(this, bool baixado), so troca as pecas
+    std::uint32_t rvaStaticLegs;  // alvo esperado de vtSlotLegs
+    std::uint32_t rvaSetLegs;     // void f(reboque, bool baixado, float velocidade): anima os pes
+    unsigned char sigStaticLegs[16];
+    unsigned char sigSetLegs[16];
+
+    // Cameras do caminhao. offTruckCameras == 0: versao sem este mapa, as cameras nao sao avisadas.
+    std::uint32_t offTruckCameras;        // caminhao -> vetor de ponteiros de camera
+    std::uint32_t truckCameraCount;       // entradas do vetor
+    std::uint32_t vtSlotCameraSetTrailer; // vtable da camera: void f(this, reboque)
+    std::uint32_t rvaCameraList;          // instrucao do jogo que le o vetor (so para conferir o offset)
+    unsigned char sigCameraList[16];
+
+    // Traseira do conjunto, ponto que a camera externa (tecla 2) enquadra. rvaTailPlacement == 0: sem mapa.
+    std::uint32_t rvaTailPlacement;    // void f(reboque, saida[8 floats]): vai ate o fim da corrente
+    std::uint32_t rvaCameraTailReturn; // instrucao seguinte a chamada feita pela camera
+    std::uint32_t vtSlotPlacement;     // vtable do reboque: void f(this, saida[8 floats])
+    std::uint32_t rvaTranslate;        // void f(posicao, deslocamento[3]): desloca no eixo do objeto
+    unsigned char sigTailPlacement[16];
+    unsigned char sigTranslate[16];
+
+    // Guardas para o reboque solto, que o jogo mantem na corrente (docs/re/structures-1.62.4.2.md).
+    // rvaJointAngle == 0: versao sem este mapa, e sem ele nao ha desengate interno. As guardas tambem
+    // desviam rvaReconnectSlave e rvaBuildHoses.
+    std::uint32_t rvaJointAngle;   // void f(reboque, reboque de tras): usa a junta sem conferir se existe
+    std::uint32_t offTrailerJoint; // reboque -> junta fisica com o da frente (0 = solto)
+    unsigned char sigJointAngle[16];
+    std::uint32_t rvaTrailerCleanup; // limpeza do reboque antes de ser destruido (vtable +8)
+    unsigned char sigTrailerCleanup[16];
 };
 
 namespace {
@@ -83,6 +122,68 @@ using HookPosCall = float *(__fastcall *)(std::uintptr_t self, float *out);
 bool safeCall(std::uintptr_t fn, std::uintptr_t self) {
     __try {
         reinterpret_cast<ThisCall>(fn)(self);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+using StaticLegsCall = void(__fastcall *)(std::uintptr_t self, bool down);
+using SetLegsCall = void(__fastcall *)(std::uintptr_t self, bool down, float speed);
+
+// Velocidade que o jogo passa ao animar os pes no engate e desengate do cavalo.
+constexpr float kLegSpeed = 1.0f / 3.0f;
+
+using CameraTrailerCall = void(__fastcall *)(std::uintptr_t camera, std::uintptr_t trailer);
+
+bool safeCameraSetTrailer(std::uintptr_t fn, std::uintptr_t camera, std::uintptr_t trailer) {
+    __try {
+        reinterpret_cast<CameraTrailerCall>(fn)(camera, trailer);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeStaticLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
+    __try {
+        reinterpret_cast<StaticLegsCall>(fn)(self, down);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeSetLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
+    __try {
+        reinterpret_cast<SetLegsCall>(fn)(self, down, kLegSpeed);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeReadByte(std::uintptr_t addr, std::uint8_t &out) {
+    __try {
+        out = *reinterpret_cast<const std::uint8_t *>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeReadInt(std::uintptr_t addr, std::int32_t &out) {
+    __try {
+        out = *reinterpret_cast<const std::int32_t *>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeWriteByte(std::uintptr_t addr, std::uint8_t value) {
+    __try {
+        *reinterpret_cast<std::uint8_t *>(addr) = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -202,6 +303,116 @@ float __fastcall chainLengthHook(std::uintptr_t trailer) {
     }
 }
 
+using PlacementCall = void(__fastcall *)(std::uintptr_t self, float *out);
+using TranslateCall = void(__fastcall *)(float *placement, const float *offset);
+
+// Mesma conta do original: posicao do ultimo reboque deslocada ate a borda dianteira da caixa dele
+// (docs/re/structures-1.62.4.2.md, "Cameras com reboque solto"). O original segue a corrente mesmo com
+// o reboque solto; com coupledOnly ela termina no ultimo engatado.
+void tailPlacementBody(std::uintptr_t trailer, float *out, bool coupledOnly) {
+    const MemoryBackend::Layout *l = g_chainLayout;
+    for (int guard = 0; guard < 64; ++guard) {
+        const std::uintptr_t next = readPtr(trailer + l->offTrailerNext);
+        if (next == 0 || (coupledOnly && readPtr(next + l->offTrailerMaster) == 0)) break;
+        trailer = next;
+    }
+    alignas(16) float placement[8] = {};
+    const std::uintptr_t fn = readPtr(readPtr(trailer) + l->vtSlotPlacement);
+    reinterpret_cast<PlacementCall>(fn)(trailer, placement);
+    const float offset[4] = {0.0f, 0.0f, readFloat(trailer + l->offBoxMax), 0.0f};
+    reinterpret_cast<TranslateCall>(g_chainBase + l->rvaTranslate)(placement, offset);
+    std::memcpy(out, placement, sizeof(placement));
+}
+
+// So a chamada da camera ignora os reboques soltos; o resto do jogo continua vendo a corrente inteira.
+float *__fastcall tailPlacementHook(std::uintptr_t trailer, float *out) {
+    const bool camera = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) ==
+                        g_chainBase + g_chainLayout->rvaCameraTailReturn;
+    __try {
+        tailPlacementBody(trailer, out, camera);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        std::memset(out, 0, 8 * sizeof(float));
+    }
+    return out;
+}
+
+// mov rax, imm64 ; jmp rax  (a funcao original e substituida por inteiro)
+bool writeCode(std::uintptr_t addr, const unsigned char *bytes, std::size_t size) {
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(reinterpret_cast<void *>(addr), size, PAGE_EXECUTE_READWRITE, &oldProtect))
+        return false;
+    std::memcpy(reinterpret_cast<void *>(addr), bytes, size);
+    DWORD ignored = 0;
+    VirtualProtect(reinterpret_cast<void *>(addr), size, oldProtect, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(addr), size);
+    return true;
+}
+
+bool writeJump(std::uintptr_t addr, std::uintptr_t target) {
+    unsigned char patch[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
+    std::memcpy(patch + 2, &target, sizeof(target));
+    return writeCode(addr, patch, sizeof(patch));
+}
+
+// Os hooks devolvem o rax do original: nenhum chamador o perde se a rotina devolver algo.
+using PairHookCall = std::uintptr_t(__fastcall *)(std::uintptr_t first, std::uintptr_t second);
+using SingleHookCall = std::uintptr_t(__fastcall *)(std::uintptr_t self);
+
+PairHookCall g_jointAngle = nullptr;
+PairHookCall g_buildHoses = nullptr;
+SingleHookCall g_reconnect = nullptr;
+SingleHookCall g_trailerCleanup = nullptr;
+std::uint32_t g_jointOffset = 0;
+std::uint32_t g_nextOffset = 0;
+
+// Reboques que o plugin soltou e que o jogo continua vendo na corrente.
+std::array<std::atomic<std::uintptr_t>, kMaxTrailers> g_loose{};
+
+bool isLoose(std::uintptr_t trailer) {
+    for (const auto &slot : g_loose) {
+        if (trailer != 0 && slot.load() == trailer) return true;
+    }
+    return false;
+}
+
+void setLoose(std::uintptr_t trailer, bool loose) {
+    for (auto &slot : g_loose) {
+        std::uintptr_t expected = trailer;
+        slot.compare_exchange_strong(expected, 0);
+    }
+    if (!loose) return;
+    for (auto &slot : g_loose) {
+        std::uintptr_t expected = 0;
+        if (slot.compare_exchange_strong(expected, trailer)) return;
+    }
+}
+
+// Quando o angulo entre os dois passa do limite o jogo mexe na junta do de tras sem conferir se ela
+// existe: no solto ela foi destruida, e o jogo fechava.
+std::uintptr_t __fastcall jointAngleHook(std::uintptr_t front, std::uintptr_t rear) {
+    std::uintptr_t joint = 0;
+    if (rear != 0 && safeReadPtr(rear + g_jointOffset, joint) && joint == 0) return 0;
+    return g_jointAngle(front, rear);
+}
+
+// Ao engatar um reboque o jogo religa o de tras, sem olhar a distancia: puxaria o solto de longe.
+std::uintptr_t __fastcall reconnectHook(std::uintptr_t master) {
+    std::uintptr_t next = 0;
+    if (safeReadPtr(master + g_nextOffset, next) && isLoose(next)) return 0;
+    return g_reconnect(master);
+}
+
+// O jogo recria os cabos par a par pela corrente inteira; ate o solto eles esticariam sem limite.
+std::uintptr_t __fastcall buildHosesHook(std::uintptr_t front, std::uintptr_t rear) {
+    return g_buildHoses(front, isLoose(rear) ? 0 : rear);
+}
+
+// Um reboque novo pode nascer no mesmo endereco: o que esta sendo desfeito sai da lista.
+std::uintptr_t __fastcall trailerCleanupHook(std::uintptr_t self) {
+    setLoose(self, false);
+    return g_trailerCleanup(self);
+}
+
 } // namespace
 
 MemoryBackend &MemoryBackend::instance() {
@@ -265,6 +476,12 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
         log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
         return false;
     }
+    // No TruckersMP nada do codigo do jogo e tocado (risco de banimento), nem as guardas.
+    if (GetModuleHandleW(L"core_ets2mp.dll") || GetModuleHandleW(L"core_atsmp.dll")) {
+        statusText_ = "desativado no TruckersMP";
+        log::warn("Backend de memoria desligado: TruckersMP.");
+        return false;
+    }
     for (const Layout *l = knownLayouts(); l->exeVersion; ++l) {
         if (exeVersion_ == l->exeVersion) layout_ = l;
     }
@@ -289,11 +506,36 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
         {layout_->rvaChainLength, layout_->sigChainLength, "comprimento da cadeia"},
     };
     for (const auto &c : checks) {
-        if (!safeCompare(base_ + c.rva, c.sig, 16)) {
+        // Desviadas pelas guardas: os bytes originais ja foram conferidos quando elas entraram.
+        const bool guarded = guardTargets_[0] != nullptr &&
+                             (c.rva == layout_->rvaReconnectSlave || c.rva == layout_->rvaBuildHoses);
+        if (!guarded && !safeCompare(base_ + c.rva, c.sig, 16)) {
             statusText_ = std::string("bytes da funcao '") + c.what + "' nao conferem (exe modificado?)";
             log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
             return false;
         }
+    }
+
+    if (layout_->rvaSetLegs != 0 &&
+        (!safeCompare(base_ + layout_->rvaSetLegs, layout_->sigSetLegs, 16) ||
+         !safeCompare(base_ + layout_->rvaStaticLegs, layout_->sigStaticLegs, 16))) {
+        statusText_ = "bytes da funcao 'pes de apoio' nao conferem (exe modificado?)";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
+    }
+
+    if (layout_->offTruckCameras != 0 &&
+        !safeCompare(base_ + layout_->rvaCameraList, layout_->sigCameraList, 16)) {
+        statusText_ = "bytes da leitura das cameras nao conferem (exe modificado?)";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
+    }
+
+    // Sem as guardas, desengatar uma articulacao interna derruba o jogo ao manobrar.
+    if (!installGuards()) {
+        statusText_ = "sem protecao contra queda do jogo nesta versao";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
     }
 
     statusText_ = "ativo (" + exeVersion_ + ")";
@@ -318,44 +560,103 @@ bool MemoryBackend::installChainHook() {
         log::warn("Backend de memoria: bytes de 'comprimento da cadeia' nao conferem; camera nao sera ajustada.");
         return false;
     }
-    // mov rax, imm64 ; jmp rax  (a funcao original tem 198 bytes e e substituida por inteiro)
-    unsigned char patch[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
-    const auto target = reinterpret_cast<std::uintptr_t>(&chainLengthHook);
-    std::memcpy(patch + 2, &target, sizeof(target));
-
     g_chainLayout = layout_;
     g_chainBase = base_;
-    DWORD oldProtect = 0;
-    if (!VirtualProtect(reinterpret_cast<void *>(fn), sizeof(patch), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+    if (!writeJump(fn, reinterpret_cast<std::uintptr_t>(&chainLengthHook))) {
         log::warn("Backend de memoria: nao consegui liberar a escrita em 'comprimento da cadeia'.");
         return false;
     }
-    std::memcpy(reinterpret_cast<void *>(fn), patch, sizeof(patch));
-    DWORD ignored = 0;
-    VirtualProtect(reinterpret_cast<void *>(fn), sizeof(patch), oldProtect, &ignored);
-    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(fn), sizeof(patch));
     chainHookInstalled_ = true;
     log::info("Backend de memoria: comprimento da cadeia ajustado (camera ignora reboques soltos).");
+    installTailHook();
     return true;
 }
 
+// Sem este desvio a camera externa continua enquadrando o ultimo reboque, mesmo solto.
+void MemoryBackend::installTailHook() {
+    if (tailHookInstalled_ || layout_->rvaTailPlacement == 0) return;
+    const std::uintptr_t fn = base_ + layout_->rvaTailPlacement;
+    // A chamada da camera (e8 rel32) precisa apontar para a rotina que vai ser desviada.
+    const std::uintptr_t call = base_ + layout_->rvaCameraTailReturn - 5;
+    std::uint8_t opcode = 0;
+    std::int32_t rel = 0;
+    const bool callOk = safeReadByte(call, opcode) && opcode == 0xe8 && safeReadInt(call + 1, rel) &&
+                        base_ + layout_->rvaCameraTailReturn + rel == fn;
+    if (!callOk || !safeCompare(fn, layout_->sigTailPlacement, 16) ||
+        !safeCompare(base_ + layout_->rvaTranslate, layout_->sigTranslate, 16) ||
+        !writeJump(fn, reinterpret_cast<std::uintptr_t>(&tailPlacementHook))) {
+        log::warn(
+            "Backend de memoria: 'traseira do conjunto' nao confere; camera externa nao sera ajustada.");
+        return;
+    }
+    tailHookInstalled_ = true;
+    log::info("Backend de memoria: camera externa ajustada para o ultimo reboque engatado.");
+}
+
 void MemoryBackend::removeChainHook() {
-    if (!chainHookInstalled_ || !layout_) return;
-    const std::uintptr_t fn = base_ + layout_->rvaChainLength;
-    DWORD oldProtect = 0;
-    if (VirtualProtect(reinterpret_cast<void *>(fn), 12, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        std::memcpy(reinterpret_cast<void *>(fn), layout_->sigChainLength, 12);
-        DWORD ignored = 0;
-        VirtualProtect(reinterpret_cast<void *>(fn), 12, oldProtect, &ignored);
-        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(fn), 12);
+    if (!layout_) return;
+    if (tailHookInstalled_ && writeCode(base_ + layout_->rvaTailPlacement, layout_->sigTailPlacement, 12)) {
+        tailHookInstalled_ = false;
+    }
+    if (chainHookInstalled_ && writeCode(base_ + layout_->rvaChainLength, layout_->sigChainLength, 12)) {
         chainHookInstalled_ = false;
         log::info("Backend de memoria: comprimento da cadeia restaurado.");
+    }
+}
+
+// Ficam instaladas enquanto o plugin estiver carregado, inclusive com o backend desligado ou em
+// multiplayer: um reboque ja solto continua solto. Por isso os enderecos ficam aqui, e nao em layout_.
+bool MemoryBackend::installGuards() {
+    if (guardTargets_[0] != nullptr) return true;
+    if (layout_->rvaJointAngle == 0) return false;
+    struct Guard {
+        std::uint32_t rva;
+        const unsigned char *sig;
+        void *detour;
+        void **original;
+    };
+    const Guard guards[] = {
+        {layout_->rvaJointAngle, layout_->sigJointAngle, reinterpret_cast<void *>(&jointAngleHook),
+         reinterpret_cast<void **>(&g_jointAngle)},
+        {layout_->rvaReconnectSlave, layout_->sigReconnectSlave, reinterpret_cast<void *>(&reconnectHook),
+         reinterpret_cast<void **>(&g_reconnect)},
+        {layout_->rvaBuildHoses, layout_->sigBuildHoses, reinterpret_cast<void *>(&buildHosesHook),
+         reinterpret_cast<void **>(&g_buildHoses)},
+        {layout_->rvaTrailerCleanup, layout_->sigTrailerCleanup,
+         reinterpret_cast<void *>(&trailerCleanupHook), reinterpret_cast<void **>(&g_trailerCleanup)},
+    };
+    static_assert(sizeof(guards) / sizeof(guards[0]) == kGuardCount);
+    for (const Guard &g : guards) {
+        if (!safeCompare(base_ + g.rva, g.sig, 16)) return false;
+    }
+    const MH_STATUS init = MH_Initialize();
+    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) return false;
+    g_jointOffset = layout_->offTrailerJoint;
+    g_nextOffset = layout_->offTrailerNext;
+
+    for (int i = 0; i < kGuardCount; ++i) {
+        void *target = reinterpret_cast<void *>(base_ + guards[i].rva);
+        const MH_STATUS created = MH_CreateHook(target, guards[i].detour, guards[i].original);
+        if ((created != MH_OK && created != MH_ERROR_ALREADY_CREATED) || MH_EnableHook(target) != MH_OK) {
+            removeGuards();
+            return false;
+        }
+        guardTargets_[i] = target;
+    }
+    log::info("Backend de memoria: guardas contra queda com reboque solto instaladas.");
+    return true;
+}
+
+void MemoryBackend::removeGuards() {
+    for (void *&target : guardTargets_) {
+        if (target && MH_DisableHook(target) == MH_OK) target = nullptr;
     }
 }
 
 void MemoryBackend::shutdown() {
     ready_ = false;
     removeChainHook();
+    removeGuards();
 }
 
 std::uintptr_t MemoryBackend::trailerObject(int chainIndex) const {
@@ -379,6 +680,7 @@ std::uintptr_t MemoryBackend::trailerObject(int chainIndex) const {
 void MemoryBackend::setMultiplayer(const std::string &why) {
     if (why == multiplayer_) return;
     multiplayer_ = why;
+    if (why == "TruckersMP") removeGuards(); // carregado depois da inicializacao: nenhum desvio fica
     if (why.empty()) log::info("Backend de memoria: single-player, liberado de novo.");
     else log::warn("Backend de memoria desligado: %s.", why.c_str());
     syncChainHook();
@@ -533,6 +835,76 @@ void MemoryBackend::rebuildHoses(std::uintptr_t master, std::uintptr_t slave, bo
     if (!ok) log::error("Backend de memoria: excecao ao recriar as mangueiras.");
 }
 
+// Mesma ordem do jogo ao soltar/engatar o reboque do cavalo: liga (ou desliga) o apoio fisico e depois
+// mexe nos pes. Modelos com pecas brace_on/brace_off so trocam a peca; os demais tem animacao.
+void MemoryBackend::setLegs(std::uintptr_t trailer, bool down) const {
+    if (layout_->rvaSetLegs == 0) {
+        log::info("Backend de memoria: pes de apoio nao mapeados nesta versao.");
+        return;
+    }
+    // So a classe de reboque do jogo tem estes campos e rotinas: confere antes de escrever qualquer byte.
+    std::uintptr_t vt = 0, fnParts = 0;
+    if (!safeReadPtr(trailer, vt) || !safeReadPtr(vt + layout_->vtSlotLegs, fnParts) ||
+        fnParts != base_ + layout_->rvaStaticLegs) {
+        log::warn("Backend de memoria: classe de reboque desconhecida; pes de apoio nao mexidos.");
+        return;
+    }
+    std::uintptr_t body = 0;
+    bool ok = safeReadPtr(trailer + layout_->offSupportBody, body);
+    if (ok && body != 0) ok = safeWriteByte(trailer + layout_->offSupportOn, down ? 1 : 0);
+
+    std::uint8_t staticLegs = 0;
+    ok = safeReadByte(trailer + layout_->offStaticLegs, staticLegs) && ok;
+    if (staticLegs != 0) {
+        ok = safeStaticLegs(fnParts, trailer, down) && ok;
+    } else {
+        ok = safeSetLegs(base_ + layout_->rvaSetLegs, trailer, down) && ok;
+    }
+    if (!ok) log::warn("Backend de memoria: nao consegui %s os pes de apoio.", down ? "baixar" : "levantar");
+}
+
+// O jogo so recalcula o enquadramento quando avisa as cameras de que o reboque mudou, o que ele faz no
+// cavalo mas nunca numa articulacao interna. Repete o aviso com o mesmo primeiro reboque: a conta
+// passa pelo comprimento da cadeia, que ja ignora os soltos.
+void MemoryBackend::refreshCameras() const {
+    if (layout_->offTruckCameras == 0) {
+        log::info("Backend de memoria: cameras nao mapeadas nesta versao.");
+        return;
+    }
+    std::uintptr_t game = 0, actor = 0, truck = 0, first = 0;
+    if (!safeReadPtr(base_ + layout_->rvaGameGlobal, game) || !plausible(game) ||
+        !safeReadPtr(game + layout_->offGameActor, actor) || !plausible(actor) ||
+        !safeReadPtr(actor + layout_->offActorTruck, truck) || !plausible(truck) ||
+        !safeReadPtr(truck + layout_->offTruckFirstTrailer, first) || !plausible(first)) {
+        return;
+    }
+    MODULEINFO image{};
+    if (!GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(nullptr), &image, sizeof(image))) return;
+
+    int told = 0, failed = 0;
+    for (std::uint32_t i = 0; i < layout_->truckCameraCount; ++i) {
+        std::uintptr_t camera = 0, vt = 0, fn = 0;
+        std::uint8_t refFlags = 0;
+        if (!safeReadPtr(truck + layout_->offTruckCameras + i * sizeof(std::uintptr_t), camera) ||
+            !plausible(camera)) {
+            continue;
+        }
+        // Bit 31 do contador de referencias: o proprio jogo pula a camera sem ele.
+        if (!safeReadByte(camera + 0x0b, refFlags) || (refFlags & 0x80) == 0) continue;
+        if (!safeReadPtr(camera, vt) || !plausible(vt) ||
+            !safeReadPtr(vt + layout_->vtSlotCameraSetTrailer, fn) || fn < base_ ||
+            fn >= base_ + image.SizeOfImage) {
+            continue;
+        }
+        if (safeCameraSetTrailer(fn, camera, first))
+            ++told;
+        else
+            ++failed;
+    }
+    if (failed != 0) log::warn("Backend de memoria: %d camera(s) recusaram o aviso de reboque.", failed);
+    log::info("Backend de memoria: %d camera(s) avisadas da mudanca de reboques.", told);
+}
+
 CouplingResult MemoryBackend::detach(const Joint &joint) {
     lastError_.clear();
     if (!available()) return CouplingResult::Unavailable;
@@ -555,6 +927,8 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         log::error("Backend de memoria: excecao ao desengatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
+    setLoose(slave, true);
+    setLegs(slave, true);
     // Sem isto as mangueiras continuam presas ao reboque solto e esticam quando o caminhao se afasta.
     const std::uintptr_t front = trailerObject(joint.index - 1);
     if (front) {
@@ -562,6 +936,7 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         hosesWereOn_[joint.index] = had;
         rebuildHoses(front, slave, had, false);
     }
+    refreshCameras();
     log::info("Backend de memoria: articulacao %d desengatada (reboque %p).", joint.index,
               reinterpret_cast<void *>(slave));
     return CouplingResult::Requested;
@@ -611,17 +986,23 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
             break;
         }
     }
+    setLoose(slave, false); // a guarda deixa religar este
     const bool called = safeCall(base_ + layout_->rvaReconnectSlave, master);
     if (cutSlot != 0 && !safeWritePtr(cutSlot, cutValue)) {
         log::error("Backend de memoria: nao consegui devolver o elo do reboque de tras (articulacao %d).",
                    joint.index);
     }
+    if (!isCoupled(slave)) setLoose(slave, true);
     if (!called) {
         lastError_ = "excecao ao chamar a rotina de engate";
         log::error("Backend de memoria: excecao ao engatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
-    rebuildHoses(master, slave, hosesWereOn_[joint.index] || hasHoses(master), true);
+    // Se o jogo nao engatou de fato, o reboque continua apoiado e a mangueira em repouso.
+    const bool coupled = isCoupled(slave);
+    if (coupled) setLegs(slave, false);
+    rebuildHoses(master, slave, hosesWereOn_[joint.index] || hasHoses(master), coupled);
+    refreshCameras();
     log::info("Backend de memoria: articulacao %d engatada.", joint.index);
     return CouplingResult::Requested;
 }
@@ -642,7 +1023,8 @@ const MemoryBackend::Layout kLayouts[] = {
         0x2c,      // reboque -> borda dianteira da caixa
         0x200,     // reboque -> dados do modelo
         0x748,     // dados -> z do engate dianteiro
-        0x310, 0x318,
+        0x310,
+        0x318,
         0x774710, // FUN_140774710 engatar
         0x775290, // FUN_140775290 desengatar
         0x775050, // FUN_140775050 reconectar reboque de tras
@@ -657,6 +1039,60 @@ const MemoryBackend::Layout kLayouts[] = {
         {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48},
         {0x48, 0x89, 0x4c, 0x24, 0x08, 0x55, 0x53, 0x41, 0x55, 0x41, 0x56, 0x48, 0x8d, 0xac, 0x24, 0x78},
         {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x99, 0x58, 0x10, 0x00},
+    },
+    {
+        "1.62.4.2",
+        0x3717168, // ponteiro global do "game"
+        0x31b0,    // game -> ator
+        0x18,      // ator -> caminhao
+        0x1580,    // caminhao -> 1o reboque
+        0x1058,    // reboque -> reboque de tras
+        0x1050,    // reboque -> mestre
+        0xea0,     // veiculo -> contagem do array de mangueiras (+0xe90)
+        0x20,      // reboque -> borda traseira da caixa
+        0x2c,      // reboque -> borda dianteira da caixa
+        0x200,     // reboque -> dados do modelo
+        0x748,     // dados -> z do engate dianteiro
+        0x310,
+        0x318,
+        0x774a50, // engatar
+        0x7755d0, // desengatar
+        0x775390, // reconectar reboque de tras
+        0x775230, // posicao do engate traseiro
+        0x866bf0, // remover mangueiras
+        0x865db0, // criar mangueiras
+        0x775460, // comprimento da cadeia
+        {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56},
+        {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0x05, 0x87, 0x1b, 0xfa},
+        {0x40, 0x53, 0x48, 0x83, 0xec, 0x60, 0x48, 0x83, 0xb9, 0x58, 0x10, 0x00, 0x00, 0x00, 0x48, 0x8b},
+        {0x4c, 0x8b, 0xdc, 0x49, 0x89, 0x5b, 0x10, 0x49, 0x89, 0x73, 0x18, 0x57, 0x48, 0x81, 0xec, 0xb0},
+        {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48},
+        {0x48, 0x89, 0x4c, 0x24, 0x08, 0x55, 0x53, 0x41, 0x55, 0x41, 0x56, 0x48, 0x8d, 0xac, 0x24, 0x78},
+        {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x99, 0x58, 0x10, 0x00},
+        0x1140,   // reboque -> pes por pecas do modelo
+        0x1158,   // reboque -> corpo do apoio
+        0x1168,   // reboque -> apoio ligado
+        0x328,    // vtable: trocar pecas brace_on/brace_off
+        0x62bde0, // trocar pecas (classe do reboque do jogo, vtable 0x22d6d08)
+        0x62bf20, // baixar/levantar os pes com animacao
+        {0x40, 0x53, 0x4c, 0x8b, 0x91, 0x60, 0x01, 0x00, 0x00, 0x0f, 0xb6, 0xda, 0x48, 0x8b, 0x81, 0x68},
+        {0x40, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x4c, 0x8d, 0xb9, 0x30, 0x12, 0x00},
+        0x1090,   // caminhao -> cameras
+        12,       // quantidade
+        0xf8,     // vtable da camera: definir reboque
+        0x642465, // leitura do vetor de cameras
+        {0x48, 0x8b, 0x86, 0x90, 0x10, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x86, 0x98},
+        0x777090,  // traseira do conjunto
+        0xa421dd,  // retorno na camera externa
+        0xf8,      // vtable do reboque: posicao
+        0x13d19a0, // deslocar posicao
+        {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x50, 0x48, 0x8b, 0xf9, 0x48, 0x8b, 0xda},
+        {0x48, 0x8b, 0xc4, 0x55, 0x48, 0x8d, 0x68, 0xa1, 0x48, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00, 0xf3},
+        0x864750, // angulo entre dois reboques
+        0xfb0,    // reboque -> junta fisica
+        {0x48, 0x85, 0xd2, 0x0f, 0x84, 0x00, 0x02, 0x00, 0x00, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48},
+        0x770480, // limpeza do reboque antes da destruicao
+        {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57},
     },
     {nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}},
 };

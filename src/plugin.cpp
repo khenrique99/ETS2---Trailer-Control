@@ -18,18 +18,22 @@
 #include "input_backend.h"
 #include "log.h"
 #include "memory_backend.h"
+#include "presentation/overlay/overlay.h"
 
 #include <cstdio>
 #include <cstring>
 #include <map>
-#include <mutex>
 #include <string>
 
 using namespace tc;
 
 namespace {
 
-std::once_flag g_configOnce;
+// A DLL fica na memoria depois que o painel desvia o DirectX: um "sdk reinit" nao zera as variaveis, entao o
+// que e da sessao e controlado aqui.
+bool g_configLoaded = false;
+bool g_telemetryActive = false;
+bool g_inputActive = false;
 Config g_config;
 std::string g_gameVersion;
 
@@ -41,14 +45,21 @@ std::string versionString(scs_u32_t v) {
 
 // Carregado uma unica vez, por quem o jogo inicializar primeiro (input ou telemetria).
 void loadConfigOnce(scs_u32_t gameVersion) {
-    std::call_once(g_configOnce, [gameVersion] {
-        g_gameVersion = versionString(gameVersion);
-        const std::wstring path = Controller::configPath();
-        if (!g_config.load(path)) {
-            log::warn("trailer_control.ini nao encontrado ao lado da DLL; usando padroes.");
-        }
-        Controller::instance().configure(g_config); // inclui o backend de memoria e o atalho
-    });
+    if (g_configLoaded) return;
+    g_configLoaded = true;
+    g_gameVersion = versionString(gameVersion);
+    g_config = Config{};
+    if (!g_config.load(Controller::configPath())) {
+        log::warn("trailer_control.ini nao encontrado ao lado da DLL; usando padroes.");
+    }
+    Overlay::instance().setHost(&Controller::instance());
+    Controller::instance().setPanel(&Overlay::instance());
+    Controller::instance().configure(g_config); // inclui o backend de memoria, o atalho e o painel
+}
+
+// O logger do jogo so vale enquanto alguma das duas APIs esta ligada.
+void releaseLogIfIdle() {
+    if (!g_telemetryActive && !g_inputActive) log::shutdown();
 }
 
 std::string valueToString(const scs_value_t &v) {
@@ -212,6 +223,7 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
 
     Controller::instance().setPaused(true);
     Controller::instance().startHotkeys();
+    g_telemetryActive = true;
     log::info("Pronto. %d canais de reboque registrados. Memoria: %s.", registered,
               MemoryBackend::instance().available() ? "ativa" : "inativa");
     return SCS_RESULT_ok;
@@ -219,8 +231,13 @@ SCSAPI_RESULT scs_telemetry_init(const scs_u32_t version, const scs_telemetry_in
 
 SCSAPI_VOID scs_telemetry_shutdown(void) {
     Controller::instance().stopHotkeys();
+    Overlay::instance().shutdown(); // depois do atalho: ninguem mais abre o painel
     MemoryBackend::instance().shutdown();
+    Controller::instance().reset();
+    g_configLoaded = false; // o proximo init le o .ini e religa tudo
     log::info("Telemetria encerrada.");
+    g_telemetryActive = false;
+    releaseLogIfIdle();
 }
 
 // =====================================================================
@@ -239,14 +256,17 @@ SCSAPI_RESULT scs_input_init(const scs_u32_t version, const scs_input_init_param
     if (!InputBackend::instance().registerDevice(*p, mode, control)) {
         return SCS_RESULT_generic_error;
     }
+    g_inputActive = true;
     return SCS_RESULT_ok;
 }
 
 SCSAPI_VOID scs_input_shutdown(void) {
     log::info("Entrada encerrada.");
+    g_inputActive = false;
+    releaseLogIfIdle();
 }
 
-// Os dois shutdowns chegam antes de a DLL ser descarregada; so entao soltamos o logger.
+// Se o jogo descarregar sem chamar os shutdowns, o logger nao pode ficar apontando para ele.
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_DETACH) log::shutdown();
     return TRUE;

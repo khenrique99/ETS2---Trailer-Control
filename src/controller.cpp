@@ -1,10 +1,13 @@
 #include "controller.h"
 
 #include "app_launcher.h"
+#include "application/panel_model.h"
 #include "command_inbox.h"
 #include "input_backend.h"
 #include "log.h"
 #include "memory_backend.h"
+#include "shared/hotkey_combo.h"
+#include "shared/ini_edit.h"
 #include "shared/ipc.h"
 #include "status_writer.h"
 
@@ -32,6 +35,7 @@ std::wstring Controller::configPath() { return pluginDirectory() + L"\\trailer_c
 // Aplica o .ini. Chamado na inicializacao e no comando "recarregar" (vindo da tela de
 // configuracoes do app). Sempre na thread do jogo.
 void Controller::configure(const Config &cfg) {
+    settingsLoaded_ = cfg.loaded();
     requireStopped_ = cfg.getBool("geral", "exigir_parado", true);
     maxSpeedKmh_ = cfg.getDouble("geral", "velocidade_max_kmh", 3.0);
 
@@ -42,27 +46,130 @@ void Controller::configure(const Config &cfg) {
 
     MemoryBackend &mem = MemoryBackend::instance();
     mem.setRegistry(&registry_);
+    maxAttachDistanceM_ = cfg.getDouble("memoria", "distancia_max_engate_m", 1.5);
     mem.initialize(cfg.getBool("memoria", "habilitado", false), cfg.get("memoria", "versao_jogo"),
-                   cfg.getDouble("memoria", "distancia_max_engate_m", 1.5));
+                   maxAttachDistanceM_);
     allowConvoy_ = cfg.getBool("memoria", "permitir_convoy", true);
     lastMultiplayerCheckMs_ = 0; // reavalia ja no proximo tick
 
     // Unico atalho: abrir a tela. Todo o resto e feito pela tela.
-    appHotkey_ = cfg.get("atalhos", "abrir_tela", "CTRL+MINUS");
+    appHotkey_ = cfg.get("atalhos", "abrir_tela", hotkey::kDefaultCombo);
     const bool restart = hotkeysStarted_;
     hotkeys_.clear();
     if (!hotkeys_.add("abrir_tela", appHotkey_)) {
-        log::warn("Atalho para abrir a tela invalido (%s); usando CTRL+MINUS.", appHotkey_.c_str());
-        appHotkey_ = "CTRL+MINUS";
+        log::warn("Atalho para abrir a tela invalido (%s); usando %s.", appHotkey_.c_str(),
+                  hotkey::kDefaultCombo);
+        appHotkey_ = hotkey::kDefaultCombo;
         hotkeys_.add("abrir_tela", appHotkey_);
     }
+    publishSettings();
+    if (panel_) panel_->configure({isInGameMode(cfg.get("ui", "mode", "game")), appHotkey_});
     if (restart) startHotkeys();
 }
 
 void Controller::startHotkeys() {
     hotkeysStarted_ = true;
-    // Thread do teclado so enfileira; a tela e aberta no tick (thread do jogo).
-    hotkeys_.start([this](const std::string &a) { enqueue(a); });
+    hotkeys_.start([this](const std::string &a) { onHotkey(a); });
+}
+
+// Thread do teclado. O painel abre/fecha na hora; o app externo e aberto no tick (thread do jogo).
+void Controller::onHotkey(const std::string &action) {
+    if (action == "abrir_tela" && panel_ && panel_->toggle()) return;
+    enqueue(action);
+}
+
+void Controller::reset() {
+    {
+        std::lock_guard<std::mutex> lock(queueMutex_);
+        queue_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(panelMutex_);
+        panelState_ = {};
+        pendingSettings_.reset();
+    }
+    deferred_.clear();
+    registry_.reset();
+    speedMs_ = 0.f;
+    paused_ = true;
+    multiplayerOffset_ = 0;
+    lastMultiplayerCheckMs_ = 0;
+    configStamp_ = 0;
+    selectedJoint_ = 0;
+    lastMessage_.clear();
+    lastOk_ = true;
+    lastStatusKey_.clear();
+    settingsLoaded_ = false;
+}
+
+PanelSnapshot Controller::snapshot() const {
+    PanelSnapshot state;
+    {
+        std::lock_guard<std::mutex> lock(panelMutex_);
+        state = panelState_;
+    }
+    state.paused = paused_; // muda por evento, mesmo sem frame novo
+    state.speedKmh = std::fabs(speedMs_.load()) * 3.6;
+    return state;
+}
+
+void Controller::publishPanel(const CombinationSnapshot &snap) {
+    if (!panel_ || !panel_->isOpen()) return;
+    const MemoryBackend &mem = MemoryBackend::instance();
+    PanelSnapshot state;
+    state.combination = snap;
+    state.selectedJoint = selectedJoint_;
+    state.lastMessage = lastMessage_;
+    state.lastOk = lastOk_;
+    state.inputReady = InputBackend::instance().available();
+    state.inputActive = InputBackend::instance().deviceActive();
+    state.memoryReady = mem.available();
+    state.memoryStatus = mem.statusText();
+    state.queuedCommands = deferred_.size();
+    state.hotkey = appHotkey_;
+    state.settings = {requireStopped_, maxSpeedKmh_, maxAttachDistanceM_};
+    state.settingsLoaded = settingsLoaded_;
+    std::lock_guard<std::mutex> lock(panelMutex_);
+    panelState_ = std::move(state);
+}
+
+void Controller::publishSettings() {
+    std::lock_guard<std::mutex> lock(panelMutex_);
+    panelState_.settings = {requireStopped_, maxSpeedKmh_, maxAttachDistanceM_};
+    panelState_.settingsLoaded = settingsLoaded_;
+    panelState_.hotkey = appHotkey_;
+}
+
+void Controller::saveSettings(const PanelSettings &settings) {
+    {
+        std::lock_guard<std::mutex> lock(panelMutex_);
+        pendingSettings_ = settings;
+    }
+    enqueue("salvar_ajustes");
+}
+
+// Grava no .ini os ajustes do painel, preservando comentarios e o resto, e aplica.
+void Controller::writeSettings() {
+    std::optional<PanelSettings> pending;
+    {
+        std::lock_guard<std::mutex> lock(panelMutex_);
+        pending.swap(pendingSettings_);
+    }
+    if (!pending) return;
+    const PanelSettings s = clampSettings(*pending);
+    std::string text;
+    if (!ipc::readAll(configPath(), text)) {
+        report("Nao consegui ler o trailer_control.ini; nada foi salvo.", false);
+        return;
+    }
+    text = ini::apply(text, {{"geral", "exigir_parado", s.requireStopped ? "1" : "0"},
+                             {"geral", "velocidade_max_kmh", formatSetting(s.maxSpeedKmh)},
+                             {"memoria", "distancia_max_engate_m", formatSetting(s.maxAttachDistanceM)}});
+    if (!ipc::writeAtomic(configPath(), text)) {
+        report("Nao consegui gravar o trailer_control.ini (pasta protegida?).", false);
+        return;
+    }
+    if (reloadConfig()) report("Ajustes salvos.");
 }
 
 void Controller::stopHotkeys() {
@@ -198,6 +305,7 @@ void Controller::tick() {
 
     const CombinationSnapshot snap = currentSnapshot();
     writeStatusIfNeeded(snap);
+    publishPanel(snap);
 }
 
 void Controller::writeStatusIfNeeded(const CombinationSnapshot &snap) {
@@ -333,6 +441,10 @@ void Controller::execute(const std::string &actionLine) {
             return;
         }
         report("Configuracoes aplicadas.");
+        return;
+    }
+    if (action == "salvar_ajustes") {
+        writeSettings();
         return;
     }
     if (action == "abrir_tela") {

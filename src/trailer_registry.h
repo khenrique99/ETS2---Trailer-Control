@@ -65,6 +65,8 @@ const char *toString(UnitKind k);
 class TrailerRegistry {
 public:
     void setDollyKeywords(std::vector<std::string> keywords);
+    // Esquece cavalo e reboques (a telemetria foi encerrada).
+    void reset();
 
     // Chamado no evento de configuracao "trailer.N" (ou "trailer" legado = 0).
     void onTrailerConfig(int trailerIdx, std::map<std::string, std::string> attrs);

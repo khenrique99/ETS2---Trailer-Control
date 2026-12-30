@@ -38,6 +38,14 @@ void TrailerRegistry::setDollyKeywords(std::vector<std::string> keywords) {
     if (!keywords.empty()) dollyKeywords_ = std::move(keywords);
 }
 
+void TrailerRegistry::reset() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    truck_ = Unit{};
+    trailers_ = {};
+    geometry_ = {};
+    ++revision_;
+}
+
 UnitKind TrailerRegistry::classify(const std::map<std::string, std::string> &attrs) const {
     // Funciona para jogo original e mods: procura palavras-chave no id, nome e
     // tipo de carroceria. Ex.: "scs.dolly.single", "dolly_hct", body "dolly".

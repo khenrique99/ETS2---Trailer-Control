@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ets2_trailer_control VERSION 1.1.0 LANGUAGES CXX)
+project(ets2_trailer_control VERSION 1.2.0 LANGUAGES C CXX)
 
 # Sufixo de release lido por scripts/build.ps1 e scripts/publish-release.ps1 (nao afeta o build):
 # "" = estavel (vira Atual no site); "-experimental" = pre-lancamento (Experimental).
@@ -20,6 +20,35 @@ set(TC_MSVC_OPTIONS /W4 /permissive- /utf-8)
 
 # ---------------------------------------------------------------- plugin (DLL do jogo)
 if(EXISTS "${SCS_SDK_DIR}/include/scssdk_telemetry.h")
+    # Painel dentro do jogo: Dear ImGui (MIT) e MinHook (BSD 2-Clause), baixados no configure e nao
+    # versionados (THIRD-PARTY-NOTICES.txt). Sem rede: copie os fontes para build/vendor e aponte com
+    # -DFETCHCONTENT_SOURCE_DIR_IMGUI=... -DFETCHCONTENT_SOURCE_DIR_MINHOOK=...
+    include(FetchContent)
+    FetchContent_Declare(imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.91.9
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(imgui)
+    add_library(tc_imgui STATIC
+        "${imgui_SOURCE_DIR}/imgui.cpp"
+        "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+        "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+        "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp")
+    target_include_directories(tc_imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
+    target_compile_definitions(tc_imgui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS
+        IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_DEBUG_TOOLS)
+    target_link_libraries(tc_imgui PUBLIC d3d11 dxgi dwmapi)
+
+    # A CMP0091 faz o projeto antigo do MinHook respeitar o runtime estatico escolhido acima.
+    set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+    FetchContent_Declare(minhook
+        GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+        GIT_TAG v1.3.4
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(minhook)
+
     add_library(trailer_control SHARED
         src/plugin.cpp
         src/log.cpp
@@ -32,14 +61,23 @@ if(EXISTS "${SCS_SDK_DIR}/include/scssdk_telemetry.h")
         src/command_inbox.cpp
         src/app_launcher.cpp
         src/status_writer.cpp
+        src/application/panel_model.cpp
+        src/presentation/overlay/overlay.cpp
+        src/presentation/overlay/overlay_ui.cpp
+        src/presentation/overlay/present_hook.cpp
+        src/presentation/overlay/input_hook.cpp
+        src/shared/hotkey_combo.cpp
+        src/shared/ini_edit.cpp
+        app/hotkey_text.cpp
         src/exports.def
     )
-    target_include_directories(trailer_control PRIVATE "${SCS_SDK_DIR}/include" "${CMAKE_SOURCE_DIR}/src")
-    target_compile_definitions(trailer_control PRIVATE ${TC_DEFINES})
+    target_include_directories(trailer_control PRIVATE "${SCS_SDK_DIR}/include" "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
+    target_compile_definitions(trailer_control PRIVATE ${TC_DEFINES}
+        TRAILER_CONTROL_VERSION="${PROJECT_VERSION}${TC_RELEASE_SUFFIX}")
     if(MSVC)
         target_compile_options(trailer_control PRIVATE ${TC_MSVC_OPTIONS})
     endif()
-    target_link_libraries(trailer_control PRIVATE user32 shell32 ole32 psapi version)
+    target_link_libraries(trailer_control PRIVATE tc_imgui minhook dinput8 dxguid user32 shell32 ole32 psapi version)
 
     # Copia o .ini para junto da DLL
     add_custom_command(TARGET trailer_control POST_BUILD
@@ -74,7 +112,8 @@ endif()
 
 # ---------------------------------------------------------------- testes (sem o jogo)
 enable_testing()
-add_executable(tc_tests tests/tests.cpp app/json.cpp app/model.cpp app/hotkey_text.cpp src/command_inbox.cpp src/shared/ini_edit.cpp)
+add_executable(tc_tests tests/tests.cpp app/json.cpp app/model.cpp app/hotkey_text.cpp src/command_inbox.cpp src/shared/ini_edit.cpp
+    src/shared/hotkey_combo.cpp src/application/panel_model.cpp)
 target_include_directories(tc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
 target_compile_definitions(tc_tests PRIVATE ${TC_DEFINES})
 if(MSVC)
@@ -87,8 +126,10 @@ add_test(NAME tc_tests COMMAND tc_tests)
 if(TARGET trailer_control)
     add_executable(fake_game tests/fake_game.cpp app/json.cpp src/shared/ini_edit.cpp)
     target_include_directories(fake_game PRIVATE "${SCS_SDK_DIR}/include" "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
-    target_link_libraries(fake_game PRIVATE shell32 ole32)
+    target_link_libraries(fake_game PRIVATE minhook d3d11 dxgi user32 shell32 ole32)
     add_test(NAME plugin_selftest COMMAND fake_game "$<TARGET_FILE:trailer_control>" --selftest)
+    add_test(NAME plugin_sem_directinput COMMAND fake_game "$<TARGET_FILE:trailer_control>" --selftest-noinput)
+    add_test(NAME plugin_painel_tardio COMMAND fake_game "$<TARGET_FILE:trailer_control>" --selftest-gameplay)
     target_compile_definitions(fake_game PRIVATE ${TC_DEFINES})
     if(MSVC)
         target_compile_options(fake_game PRIVATE ${TC_MSVC_OPTIONS})
