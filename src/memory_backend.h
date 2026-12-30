@@ -78,8 +78,12 @@ private:
     bool installChainHook();
     void removeChainHook();
     void installTailHook();
+    bool installGuards();
+    void removeGuards();
     bool chainHookInstalled_ = false;
     bool tailHookInstalled_ = false;
+    static constexpr int kGuardCount = 4;
+    void *guardTargets_[kGuardCount] = {};
 
     // Articulacao k tinha mangueiras antes de soltar (para recriar ao engatar).
     bool hosesWereOn_[kMaxTrailers + 1] = {};

@@ -3,11 +3,14 @@
 #include "log.h"
 #include "trailer_registry.h"
 
+#include <MinHook.h>
 #include <intrin.h>
 #include <windows.h>
 
 #include <psapi.h> // exige windows.h antes
 
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -79,6 +82,15 @@ struct MemoryBackend::Layout {
     std::uint32_t rvaTranslate;        // void f(posicao, deslocamento[3]): desloca no eixo do objeto
     unsigned char sigTailPlacement[16];
     unsigned char sigTranslate[16];
+
+    // Guardas para o reboque solto, que o jogo mantem na corrente (docs/re/structures-1.62.4.2.md).
+    // rvaJointAngle == 0: versao sem este mapa, e sem ele nao ha desengate interno. As guardas tambem
+    // desviam rvaReconnectSlave e rvaBuildHoses.
+    std::uint32_t rvaJointAngle;   // void f(reboque, reboque de tras): usa a junta sem conferir se existe
+    std::uint32_t offTrailerJoint; // reboque -> junta fisica com o da frente (0 = solto)
+    unsigned char sigJointAngle[16];
+    std::uint32_t rvaTrailerCleanup; // limpeza do reboque antes de ser destruido (vtable +8)
+    unsigned char sigTrailerCleanup[16];
 };
 
 namespace {
@@ -342,6 +354,65 @@ bool writeJump(std::uintptr_t addr, std::uintptr_t target) {
     return writeCode(addr, patch, sizeof(patch));
 }
 
+// Os hooks devolvem o rax do original: nenhum chamador o perde se a rotina devolver algo.
+using PairHookCall = std::uintptr_t(__fastcall *)(std::uintptr_t first, std::uintptr_t second);
+using SingleHookCall = std::uintptr_t(__fastcall *)(std::uintptr_t self);
+
+PairHookCall g_jointAngle = nullptr;
+PairHookCall g_buildHoses = nullptr;
+SingleHookCall g_reconnect = nullptr;
+SingleHookCall g_trailerCleanup = nullptr;
+std::uint32_t g_jointOffset = 0;
+std::uint32_t g_nextOffset = 0;
+
+// Reboques que o plugin soltou e que o jogo continua vendo na corrente.
+std::array<std::atomic<std::uintptr_t>, kMaxTrailers> g_loose{};
+
+bool isLoose(std::uintptr_t trailer) {
+    for (const auto &slot : g_loose) {
+        if (trailer != 0 && slot.load() == trailer) return true;
+    }
+    return false;
+}
+
+void setLoose(std::uintptr_t trailer, bool loose) {
+    for (auto &slot : g_loose) {
+        std::uintptr_t expected = trailer;
+        slot.compare_exchange_strong(expected, 0);
+    }
+    if (!loose) return;
+    for (auto &slot : g_loose) {
+        std::uintptr_t expected = 0;
+        if (slot.compare_exchange_strong(expected, trailer)) return;
+    }
+}
+
+// Quando o angulo entre os dois passa do limite o jogo mexe na junta do de tras sem conferir se ela
+// existe: no solto ela foi destruida, e o jogo fechava.
+std::uintptr_t __fastcall jointAngleHook(std::uintptr_t front, std::uintptr_t rear) {
+    std::uintptr_t joint = 0;
+    if (rear != 0 && safeReadPtr(rear + g_jointOffset, joint) && joint == 0) return 0;
+    return g_jointAngle(front, rear);
+}
+
+// Ao engatar um reboque o jogo religa o de tras, sem olhar a distancia: puxaria o solto de longe.
+std::uintptr_t __fastcall reconnectHook(std::uintptr_t master) {
+    std::uintptr_t next = 0;
+    if (safeReadPtr(master + g_nextOffset, next) && isLoose(next)) return 0;
+    return g_reconnect(master);
+}
+
+// O jogo recria os cabos par a par pela corrente inteira; ate o solto eles esticariam sem limite.
+std::uintptr_t __fastcall buildHosesHook(std::uintptr_t front, std::uintptr_t rear) {
+    return g_buildHoses(front, isLoose(rear) ? 0 : rear);
+}
+
+// Um reboque novo pode nascer no mesmo endereco: o que esta sendo desfeito sai da lista.
+std::uintptr_t __fastcall trailerCleanupHook(std::uintptr_t self) {
+    setLoose(self, false);
+    return g_trailerCleanup(self);
+}
+
 } // namespace
 
 MemoryBackend &MemoryBackend::instance() {
@@ -405,6 +476,12 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
         log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
         return false;
     }
+    // No TruckersMP nada do codigo do jogo e tocado (risco de banimento), nem as guardas.
+    if (GetModuleHandleW(L"core_ets2mp.dll") || GetModuleHandleW(L"core_atsmp.dll")) {
+        statusText_ = "desativado no TruckersMP";
+        log::warn("Backend de memoria desligado: TruckersMP.");
+        return false;
+    }
     for (const Layout *l = knownLayouts(); l->exeVersion; ++l) {
         if (exeVersion_ == l->exeVersion) layout_ = l;
     }
@@ -429,7 +506,10 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
         {layout_->rvaChainLength, layout_->sigChainLength, "comprimento da cadeia"},
     };
     for (const auto &c : checks) {
-        if (!safeCompare(base_ + c.rva, c.sig, 16)) {
+        // Desviadas pelas guardas: os bytes originais ja foram conferidos quando elas entraram.
+        const bool guarded = guardTargets_[0] != nullptr &&
+                             (c.rva == layout_->rvaReconnectSlave || c.rva == layout_->rvaBuildHoses);
+        if (!guarded && !safeCompare(base_ + c.rva, c.sig, 16)) {
             statusText_ = std::string("bytes da funcao '") + c.what + "' nao conferem (exe modificado?)";
             log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
             return false;
@@ -447,6 +527,13 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
     if (layout_->offTruckCameras != 0 &&
         !safeCompare(base_ + layout_->rvaCameraList, layout_->sigCameraList, 16)) {
         statusText_ = "bytes da leitura das cameras nao conferem (exe modificado?)";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
+    }
+
+    // Sem as guardas, desengatar uma articulacao interna derruba o jogo ao manobrar.
+    if (!installGuards()) {
+        statusText_ = "sem protecao contra queda do jogo nesta versao";
         log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
         return false;
     }
@@ -517,9 +604,59 @@ void MemoryBackend::removeChainHook() {
     }
 }
 
+// Ficam instaladas enquanto o plugin estiver carregado, inclusive com o backend desligado ou em
+// multiplayer: um reboque ja solto continua solto. Por isso os enderecos ficam aqui, e nao em layout_.
+bool MemoryBackend::installGuards() {
+    if (guardTargets_[0] != nullptr) return true;
+    if (layout_->rvaJointAngle == 0) return false;
+    struct Guard {
+        std::uint32_t rva;
+        const unsigned char *sig;
+        void *detour;
+        void **original;
+    };
+    const Guard guards[] = {
+        {layout_->rvaJointAngle, layout_->sigJointAngle, reinterpret_cast<void *>(&jointAngleHook),
+         reinterpret_cast<void **>(&g_jointAngle)},
+        {layout_->rvaReconnectSlave, layout_->sigReconnectSlave, reinterpret_cast<void *>(&reconnectHook),
+         reinterpret_cast<void **>(&g_reconnect)},
+        {layout_->rvaBuildHoses, layout_->sigBuildHoses, reinterpret_cast<void *>(&buildHosesHook),
+         reinterpret_cast<void **>(&g_buildHoses)},
+        {layout_->rvaTrailerCleanup, layout_->sigTrailerCleanup,
+         reinterpret_cast<void *>(&trailerCleanupHook), reinterpret_cast<void **>(&g_trailerCleanup)},
+    };
+    static_assert(sizeof(guards) / sizeof(guards[0]) == kGuardCount);
+    for (const Guard &g : guards) {
+        if (!safeCompare(base_ + g.rva, g.sig, 16)) return false;
+    }
+    const MH_STATUS init = MH_Initialize();
+    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) return false;
+    g_jointOffset = layout_->offTrailerJoint;
+    g_nextOffset = layout_->offTrailerNext;
+
+    for (int i = 0; i < kGuardCount; ++i) {
+        void *target = reinterpret_cast<void *>(base_ + guards[i].rva);
+        const MH_STATUS created = MH_CreateHook(target, guards[i].detour, guards[i].original);
+        if ((created != MH_OK && created != MH_ERROR_ALREADY_CREATED) || MH_EnableHook(target) != MH_OK) {
+            removeGuards();
+            return false;
+        }
+        guardTargets_[i] = target;
+    }
+    log::info("Backend de memoria: guardas contra queda com reboque solto instaladas.");
+    return true;
+}
+
+void MemoryBackend::removeGuards() {
+    for (void *&target : guardTargets_) {
+        if (target && MH_DisableHook(target) == MH_OK) target = nullptr;
+    }
+}
+
 void MemoryBackend::shutdown() {
     ready_ = false;
     removeChainHook();
+    removeGuards();
 }
 
 std::uintptr_t MemoryBackend::trailerObject(int chainIndex) const {
@@ -543,6 +680,7 @@ std::uintptr_t MemoryBackend::trailerObject(int chainIndex) const {
 void MemoryBackend::setMultiplayer(const std::string &why) {
     if (why == multiplayer_) return;
     multiplayer_ = why;
+    if (why == "TruckersMP") removeGuards(); // carregado depois da inicializacao: nenhum desvio fica
     if (why.empty()) log::info("Backend de memoria: single-player, liberado de novo.");
     else log::warn("Backend de memoria desligado: %s.", why.c_str());
     syncChainHook();
@@ -789,6 +927,7 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         log::error("Backend de memoria: excecao ao desengatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
+    setLoose(slave, true);
     setLegs(slave, true);
     // Sem isto as mangueiras continuam presas ao reboque solto e esticam quando o caminhao se afasta.
     const std::uintptr_t front = trailerObject(joint.index - 1);
@@ -847,11 +986,13 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
             break;
         }
     }
+    setLoose(slave, false); // a guarda deixa religar este
     const bool called = safeCall(base_ + layout_->rvaReconnectSlave, master);
     if (cutSlot != 0 && !safeWritePtr(cutSlot, cutValue)) {
         log::error("Backend de memoria: nao consegui devolver o elo do reboque de tras (articulacao %d).",
                    joint.index);
     }
+    if (!isCoupled(slave)) setLoose(slave, true);
     if (!called) {
         lastError_ = "excecao ao chamar a rotina de engate";
         log::error("Backend de memoria: excecao ao engatar articulacao %d.", joint.index);
@@ -947,6 +1088,11 @@ const MemoryBackend::Layout kLayouts[] = {
         0x13d19a0, // deslocar posicao
         {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x50, 0x48, 0x8b, 0xf9, 0x48, 0x8b, 0xda},
         {0x48, 0x8b, 0xc4, 0x55, 0x48, 0x8d, 0x68, 0xa1, 0x48, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00, 0xf3},
+        0x864750, // angulo entre dois reboques
+        0xfb0,    // reboque -> junta fisica
+        {0x48, 0x85, 0xd2, 0x0f, 0x84, 0x00, 0x02, 0x00, 0x00, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48},
+        0x770480, // limpeza do reboque antes da destruicao
+        {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57},
     },
     {nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}},
 };
