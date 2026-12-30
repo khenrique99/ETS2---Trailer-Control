@@ -30,7 +30,7 @@ Só os bytes de `desengatar` mudam entre as versões: o deslocamento relativo do
 ## Pés de apoio
 
 Evidência: desengate forçado do cavalo (RVA `0x5dc0c1`–`0x5dc156`), engate (`0x5dba06`–`0x5dbacf`) e
-desengate normal (`0x5dc7d0`). **Não testado no jogo.**
+desengate normal (`0x5dc7d0`). No jogo: ver "Teste no jogo".
 
 | Item | Valor | O que faz |
 |---|---|---|
@@ -48,7 +48,7 @@ O valor da animação em `+0x123c`/`+0x1240` é 0 = baixado e 1 = levantado.
 Evidência: rotina do jogo que troca o reboque do caminhão (RVA `0x6423f0`), que no engate (`0x5db999`)
 chama `vt[0xF8]` com o primeiro reboque (no desengate do cavalo, `0x5dc089`, ela só zera o reboque, sem
 esse aviso), e a câmera de cima, tecla 3 (vtable `0x2357a78`).
-**Não testado no jogo.**
+No jogo: ver "Teste no jogo".
 
 | Item | Valor | O que faz |
 |---|---|---|
@@ -90,8 +90,7 @@ relatório é o que o plugin tinha desengatado.
 A rotina de desengate do jogo não tira o reboque solto de `+0x1058`, e nas articulações internas o jogo
 nunca desengata sozinho. O plugin desvia `0x864750` (MinHook) e não a executa quando o de trás não tem
 junta. Outros usos da junta conferem o ponteiro antes (`0x7759ea`, `0x77a7ae`, `0x774819`) ou só rodam
-no engate e no desengate (`0x774e99`, `0x864960`, chamada por `0x5dc0d3` e `0x5dca7f`). **As guardas não foram
-testadas no jogo.**
+no engate e no desengate (`0x774e99`, `0x864960`, chamada por `0x5dc0d3` e `0x5dca7f`). No jogo: ver "Teste no jogo".
 
 Outras rotinas que tratariam o solto como engatado, também desviadas:
 
@@ -104,7 +103,7 @@ Outras rotinas que tratariam o solto como engatado, também desviadas:
 Sem o mapa das guardas (1.62.3.3) o backend de memória fica desativado. No TruckersMP nada é desviado.
 
 Ao carregar um save (inclusive o automático) os reboques são objetos novos e o jogo os religa
-(`0x62b595`): o esperado é o solto voltar engatado. **Não testado.**
+(`0x62b595`): o esperado é o solto voltar engatado. No jogo: ver "Teste no jogo".
 
 ## Ponteiro do jogo
 
