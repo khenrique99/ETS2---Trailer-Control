@@ -68,6 +68,7 @@ private:
     bool hasHoses(std::uintptr_t vehicle) const;
     bool isCoupled(std::uintptr_t trailer) const;
     void setLegs(std::uintptr_t trailer, bool down) const;
+    void refreshCameras() const;
     int chainFrom(std::uintptr_t first, std::uintptr_t *out, int max) const;
     void rebuildHoses(std::uintptr_t master, std::uintptr_t slave, bool masterHadHoses, bool pairConnected);
 
@@ -76,7 +77,9 @@ private:
     void syncChainHook();
     bool installChainHook();
     void removeChainHook();
+    void installTailHook();
     bool chainHookInstalled_ = false;
+    bool tailHookInstalled_ = false;
 
     // Articulacao k tinha mangueiras antes de soltar (para recriar ao engatar).
     bool hosesWereOn_[kMaxTrailers + 1] = {};

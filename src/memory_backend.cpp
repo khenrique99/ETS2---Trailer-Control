@@ -3,6 +3,7 @@
 #include "log.h"
 #include "trailer_registry.h"
 
+#include <intrin.h>
 #include <windows.h>
 
 #include <psapi.h> // exige windows.h antes
@@ -63,6 +64,21 @@ struct MemoryBackend::Layout {
     std::uint32_t rvaSetLegs;     // void f(reboque, bool baixado, float velocidade): anima os pes
     unsigned char sigStaticLegs[16];
     unsigned char sigSetLegs[16];
+
+    // Cameras do caminhao. offTruckCameras == 0: versao sem este mapa, as cameras nao sao avisadas.
+    std::uint32_t offTruckCameras;        // caminhao -> vetor de ponteiros de camera
+    std::uint32_t truckCameraCount;       // entradas do vetor
+    std::uint32_t vtSlotCameraSetTrailer; // vtable da camera: void f(this, reboque)
+    std::uint32_t rvaCameraList;          // instrucao do jogo que le o vetor (so para conferir o offset)
+    unsigned char sigCameraList[16];
+
+    // Traseira do conjunto, ponto que a camera externa (tecla 2) enquadra. rvaTailPlacement == 0: sem mapa.
+    std::uint32_t rvaTailPlacement;    // void f(reboque, saida[8 floats]): vai ate o fim da corrente
+    std::uint32_t rvaCameraTailReturn; // instrucao seguinte a chamada feita pela camera
+    std::uint32_t vtSlotPlacement;     // vtable do reboque: void f(this, saida[8 floats])
+    std::uint32_t rvaTranslate;        // void f(posicao, deslocamento[3]): desloca no eixo do objeto
+    unsigned char sigTailPlacement[16];
+    unsigned char sigTranslate[16];
 };
 
 namespace {
@@ -106,6 +122,17 @@ using SetLegsCall = void(__fastcall *)(std::uintptr_t self, bool down, float spe
 // Velocidade que o jogo passa ao animar os pes no engate e desengate do cavalo.
 constexpr float kLegSpeed = 1.0f / 3.0f;
 
+using CameraTrailerCall = void(__fastcall *)(std::uintptr_t camera, std::uintptr_t trailer);
+
+bool safeCameraSetTrailer(std::uintptr_t fn, std::uintptr_t camera, std::uintptr_t trailer) {
+    __try {
+        reinterpret_cast<CameraTrailerCall>(fn)(camera, trailer);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool safeStaticLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
     __try {
         reinterpret_cast<StaticLegsCall>(fn)(self, down);
@@ -127,6 +154,15 @@ bool safeSetLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
 bool safeReadByte(std::uintptr_t addr, std::uint8_t &out) {
     __try {
         out = *reinterpret_cast<const std::uint8_t *>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeReadInt(std::uintptr_t addr, std::int32_t &out) {
+    __try {
+        out = *reinterpret_cast<const std::int32_t *>(addr);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -255,6 +291,57 @@ float __fastcall chainLengthHook(std::uintptr_t trailer) {
     }
 }
 
+using PlacementCall = void(__fastcall *)(std::uintptr_t self, float *out);
+using TranslateCall = void(__fastcall *)(float *placement, const float *offset);
+
+// Mesma conta do original: posicao do ultimo reboque deslocada ate a borda dianteira da caixa dele
+// (docs/re/structures-1.62.4.2.md, "Cameras com reboque solto"). O original segue a corrente mesmo com
+// o reboque solto; com coupledOnly ela termina no ultimo engatado.
+void tailPlacementBody(std::uintptr_t trailer, float *out, bool coupledOnly) {
+    const MemoryBackend::Layout *l = g_chainLayout;
+    for (int guard = 0; guard < 64; ++guard) {
+        const std::uintptr_t next = readPtr(trailer + l->offTrailerNext);
+        if (next == 0 || (coupledOnly && readPtr(next + l->offTrailerMaster) == 0)) break;
+        trailer = next;
+    }
+    alignas(16) float placement[8] = {};
+    const std::uintptr_t fn = readPtr(readPtr(trailer) + l->vtSlotPlacement);
+    reinterpret_cast<PlacementCall>(fn)(trailer, placement);
+    const float offset[4] = {0.0f, 0.0f, readFloat(trailer + l->offBoxMax), 0.0f};
+    reinterpret_cast<TranslateCall>(g_chainBase + l->rvaTranslate)(placement, offset);
+    std::memcpy(out, placement, sizeof(placement));
+}
+
+// So a chamada da camera ignora os reboques soltos; o resto do jogo continua vendo a corrente inteira.
+float *__fastcall tailPlacementHook(std::uintptr_t trailer, float *out) {
+    const bool camera = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) ==
+                        g_chainBase + g_chainLayout->rvaCameraTailReturn;
+    __try {
+        tailPlacementBody(trailer, out, camera);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        std::memset(out, 0, 8 * sizeof(float));
+    }
+    return out;
+}
+
+// mov rax, imm64 ; jmp rax  (a funcao original e substituida por inteiro)
+bool writeCode(std::uintptr_t addr, const unsigned char *bytes, std::size_t size) {
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(reinterpret_cast<void *>(addr), size, PAGE_EXECUTE_READWRITE, &oldProtect))
+        return false;
+    std::memcpy(reinterpret_cast<void *>(addr), bytes, size);
+    DWORD ignored = 0;
+    VirtualProtect(reinterpret_cast<void *>(addr), size, oldProtect, &ignored);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(addr), size);
+    return true;
+}
+
+bool writeJump(std::uintptr_t addr, std::uintptr_t target) {
+    unsigned char patch[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
+    std::memcpy(patch + 2, &target, sizeof(target));
+    return writeCode(addr, patch, sizeof(patch));
+}
+
 } // namespace
 
 MemoryBackend &MemoryBackend::instance() {
@@ -357,6 +444,13 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
         return false;
     }
 
+    if (layout_->offTruckCameras != 0 &&
+        !safeCompare(base_ + layout_->rvaCameraList, layout_->sigCameraList, 16)) {
+        statusText_ = "bytes da leitura das cameras nao conferem (exe modificado?)";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
+    }
+
     statusText_ = "ativo (" + exeVersion_ + ")";
     log::info("Backend de memoria ativo para %s (base %p).", exeVersion_.c_str(),
               reinterpret_cast<void *>(base_));
@@ -379,36 +473,45 @@ bool MemoryBackend::installChainHook() {
         log::warn("Backend de memoria: bytes de 'comprimento da cadeia' nao conferem; camera nao sera ajustada.");
         return false;
     }
-    // mov rax, imm64 ; jmp rax  (a funcao original tem 198 bytes e e substituida por inteiro)
-    unsigned char patch[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
-    const auto target = reinterpret_cast<std::uintptr_t>(&chainLengthHook);
-    std::memcpy(patch + 2, &target, sizeof(target));
-
     g_chainLayout = layout_;
     g_chainBase = base_;
-    DWORD oldProtect = 0;
-    if (!VirtualProtect(reinterpret_cast<void *>(fn), sizeof(patch), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+    if (!writeJump(fn, reinterpret_cast<std::uintptr_t>(&chainLengthHook))) {
         log::warn("Backend de memoria: nao consegui liberar a escrita em 'comprimento da cadeia'.");
         return false;
     }
-    std::memcpy(reinterpret_cast<void *>(fn), patch, sizeof(patch));
-    DWORD ignored = 0;
-    VirtualProtect(reinterpret_cast<void *>(fn), sizeof(patch), oldProtect, &ignored);
-    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(fn), sizeof(patch));
     chainHookInstalled_ = true;
     log::info("Backend de memoria: comprimento da cadeia ajustado (camera ignora reboques soltos).");
+    installTailHook();
     return true;
 }
 
+// Sem este desvio a camera externa continua enquadrando o ultimo reboque, mesmo solto.
+void MemoryBackend::installTailHook() {
+    if (tailHookInstalled_ || layout_->rvaTailPlacement == 0) return;
+    const std::uintptr_t fn = base_ + layout_->rvaTailPlacement;
+    // A chamada da camera (e8 rel32) precisa apontar para a rotina que vai ser desviada.
+    const std::uintptr_t call = base_ + layout_->rvaCameraTailReturn - 5;
+    std::uint8_t opcode = 0;
+    std::int32_t rel = 0;
+    const bool callOk = safeReadByte(call, opcode) && opcode == 0xe8 && safeReadInt(call + 1, rel) &&
+                        base_ + layout_->rvaCameraTailReturn + rel == fn;
+    if (!callOk || !safeCompare(fn, layout_->sigTailPlacement, 16) ||
+        !safeCompare(base_ + layout_->rvaTranslate, layout_->sigTranslate, 16) ||
+        !writeJump(fn, reinterpret_cast<std::uintptr_t>(&tailPlacementHook))) {
+        log::warn(
+            "Backend de memoria: 'traseira do conjunto' nao confere; camera externa nao sera ajustada.");
+        return;
+    }
+    tailHookInstalled_ = true;
+    log::info("Backend de memoria: camera externa ajustada para o ultimo reboque engatado.");
+}
+
 void MemoryBackend::removeChainHook() {
-    if (!chainHookInstalled_ || !layout_) return;
-    const std::uintptr_t fn = base_ + layout_->rvaChainLength;
-    DWORD oldProtect = 0;
-    if (VirtualProtect(reinterpret_cast<void *>(fn), 12, PAGE_EXECUTE_READWRITE, &oldProtect)) {
-        std::memcpy(reinterpret_cast<void *>(fn), layout_->sigChainLength, 12);
-        DWORD ignored = 0;
-        VirtualProtect(reinterpret_cast<void *>(fn), 12, oldProtect, &ignored);
-        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(fn), 12);
+    if (!layout_) return;
+    if (tailHookInstalled_ && writeCode(base_ + layout_->rvaTailPlacement, layout_->sigTailPlacement, 12)) {
+        tailHookInstalled_ = false;
+    }
+    if (chainHookInstalled_ && writeCode(base_ + layout_->rvaChainLength, layout_->sigChainLength, 12)) {
         chainHookInstalled_ = false;
         log::info("Backend de memoria: comprimento da cadeia restaurado.");
     }
@@ -622,6 +725,48 @@ void MemoryBackend::setLegs(std::uintptr_t trailer, bool down) const {
     if (!ok) log::warn("Backend de memoria: nao consegui %s os pes de apoio.", down ? "baixar" : "levantar");
 }
 
+// O jogo so recalcula o enquadramento quando avisa as cameras de que o reboque mudou, o que ele faz no
+// cavalo mas nunca numa articulacao interna. Repete o aviso com o mesmo primeiro reboque: a conta
+// passa pelo comprimento da cadeia, que ja ignora os soltos.
+void MemoryBackend::refreshCameras() const {
+    if (layout_->offTruckCameras == 0) {
+        log::info("Backend de memoria: cameras nao mapeadas nesta versao.");
+        return;
+    }
+    std::uintptr_t game = 0, actor = 0, truck = 0, first = 0;
+    if (!safeReadPtr(base_ + layout_->rvaGameGlobal, game) || !plausible(game) ||
+        !safeReadPtr(game + layout_->offGameActor, actor) || !plausible(actor) ||
+        !safeReadPtr(actor + layout_->offActorTruck, truck) || !plausible(truck) ||
+        !safeReadPtr(truck + layout_->offTruckFirstTrailer, first) || !plausible(first)) {
+        return;
+    }
+    MODULEINFO image{};
+    if (!GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(nullptr), &image, sizeof(image))) return;
+
+    int told = 0, failed = 0;
+    for (std::uint32_t i = 0; i < layout_->truckCameraCount; ++i) {
+        std::uintptr_t camera = 0, vt = 0, fn = 0;
+        std::uint8_t refFlags = 0;
+        if (!safeReadPtr(truck + layout_->offTruckCameras + i * sizeof(std::uintptr_t), camera) ||
+            !plausible(camera)) {
+            continue;
+        }
+        // Bit 31 do contador de referencias: o proprio jogo pula a camera sem ele.
+        if (!safeReadByte(camera + 0x0b, refFlags) || (refFlags & 0x80) == 0) continue;
+        if (!safeReadPtr(camera, vt) || !plausible(vt) ||
+            !safeReadPtr(vt + layout_->vtSlotCameraSetTrailer, fn) || fn < base_ ||
+            fn >= base_ + image.SizeOfImage) {
+            continue;
+        }
+        if (safeCameraSetTrailer(fn, camera, first))
+            ++told;
+        else
+            ++failed;
+    }
+    if (failed != 0) log::warn("Backend de memoria: %d camera(s) recusaram o aviso de reboque.", failed);
+    log::info("Backend de memoria: %d camera(s) avisadas da mudanca de reboques.", told);
+}
+
 CouplingResult MemoryBackend::detach(const Joint &joint) {
     lastError_.clear();
     if (!available()) return CouplingResult::Unavailable;
@@ -652,6 +797,7 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         hosesWereOn_[joint.index] = had;
         rebuildHoses(front, slave, had, false);
     }
+    refreshCameras();
     log::info("Backend de memoria: articulacao %d desengatada (reboque %p).", joint.index,
               reinterpret_cast<void *>(slave));
     return CouplingResult::Requested;
@@ -715,6 +861,7 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
     const bool coupled = isCoupled(slave);
     if (coupled) setLegs(slave, false);
     rebuildHoses(master, slave, hosesWereOn_[joint.index] || hasHoses(master), coupled);
+    refreshCameras();
     log::info("Backend de memoria: articulacao %d engatada.", joint.index);
     return CouplingResult::Requested;
 }
@@ -789,6 +936,17 @@ const MemoryBackend::Layout kLayouts[] = {
         0x62bf20, // baixar/levantar os pes com animacao
         {0x40, 0x53, 0x4c, 0x8b, 0x91, 0x60, 0x01, 0x00, 0x00, 0x0f, 0xb6, 0xda, 0x48, 0x8b, 0x81, 0x68},
         {0x40, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x4c, 0x8d, 0xb9, 0x30, 0x12, 0x00},
+        0x1090,   // caminhao -> cameras
+        12,       // quantidade
+        0xf8,     // vtable da camera: definir reboque
+        0x642465, // leitura do vetor de cameras
+        {0x48, 0x8b, 0x86, 0x90, 0x10, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x20, 0x48, 0x8b, 0x86, 0x98},
+        0x777090,  // traseira do conjunto
+        0xa421dd,  // retorno na camera externa
+        0xf8,      // vtable do reboque: posicao
+        0x13d19a0, // deslocar posicao
+        {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x50, 0x48, 0x8b, 0xf9, 0x48, 0x8b, 0xda},
+        {0x48, 0x8b, 0xc4, 0x55, 0x48, 0x8d, 0x68, 0xa1, 0x48, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00, 0xf3},
     },
     {nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}},
 };
