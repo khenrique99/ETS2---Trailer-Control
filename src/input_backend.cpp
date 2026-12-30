@@ -60,6 +60,11 @@ bool InputBackend::registerDevice(const scs_input_init_params_v100_t &params,
         return false;
     }
     registered_ = true;
+    // O jogo pode ter religado a entrada com a DLL na memoria: nenhum aperto antigo vale.
+    active_ = false;
+    pendingPulses_ = 0;
+    phase_ = Phase::Idle;
+    framesHeld_ = 0;
     log::info("Dispositivo de entrada registrado (modo %s%s%s).", semantical ? "semantical" : "generic",
               semantical ? ", controle=" : "", semantical ? semanticalName_.c_str() : "");
     return true;
@@ -69,9 +74,11 @@ CouplingResult InputBackend::pulse(const Joint &joint, const char *what) {
     if (!registered_) return CouplingResult::Unavailable;
     if (!supports(joint)) return CouplingResult::NotSupported;
     if (pendingPulses_ > 0 || phase_ != Phase::Idle) return CouplingResult::Busy;
+    // Inativo, o jogo nunca chama onEvent: o aperto ficaria na fila e todo comando seguinte daria "ocupado".
     if (!active_) {
-        log::warn("Dispositivo virtual inativo: no modo 'generic' associe "
-                  "'Trailer Control > Engatar/Desengatar reboque' nos controles do jogo.");
+        log::warn("Dispositivo virtual inativo: use a tecla do jogo para o cavalo ou, no modo 'generic', "
+                  "associe 'Trailer Control > Engatar/Desengatar reboque' nos controles do jogo.");
+        return CouplingResult::Unavailable;
     }
     pendingPulses_ = 1;
     log::info("%s articulacao %d via controle nativo.", what, joint.index);
@@ -88,6 +95,8 @@ SCSAPI_VOID InputBackend::onActive(const scs_u8_t active, const scs_context_t ct
         // Ao desativar, o jogo considera todas as entradas soltas.
         self->phase_ = Phase::Idle;
         self->framesHeld_ = 0;
+        // Um aperto pendente dispararia sozinho na reativacao e deixaria o proximo comando "ocupado".
+        self->pendingPulses_ = 0;
     }
 }
 

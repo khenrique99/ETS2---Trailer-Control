@@ -649,8 +649,7 @@ void paintJoints(Graphics &gr, const RectF &card) {
                                                                                        : s.memoryStatus);
             subColor = P.amber;
         } else if (j.index == 0 && !s.inputActive && !g.source->isDemo()) {
-            sub += L"   ·   associe \"Trailer Control\" em Opções › Controles";
-            subColor = P.amber;
+            sub += L"   ·   use a tecla do jogo para engatar e desengatar";
         } else if (j.fromMemory) {
             sub += L"   ·   estado lido da memória";
         }
@@ -666,8 +665,10 @@ void paintJoints(Graphics &gr, const RectF &card) {
         const bool enabled = !blocked && !noBackend && !inputUnavailable && !pend;
         const float btnH = compact ? S(30) : S(34);
         const RectF btn(row.X + row.Width - btnW - S(10), row.Y + (row.Height - btnH) / 2, btnW, btnH);
-        button(gr, btn, j.coupled ? L"Desengatar" : L"Engatar", kHitRowAction + j.index, enabled,
-               j.coupled ? BtnStyle::Danger : BtnStyle::Primary);
+        if (!inputUnavailable) {
+            button(gr, btn, j.coupled ? L"Desengatar" : L"Engatar", kHitRowAction + j.index, enabled,
+                   j.coupled ? BtnStyle::Danger : BtnStyle::Primary);
+        }
         y += rowH;
     }
 
