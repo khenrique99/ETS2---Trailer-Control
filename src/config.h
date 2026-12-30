@@ -9,6 +9,8 @@ namespace tc {
 class Config {
 public:
     bool load(const std::wstring &path);
+    // false = o arquivo nao foi lido: get() devolve so os padroes.
+    bool loaded() const { return loaded_; }
 
     std::string get(const std::string &section, const std::string &key,
                     const std::string &fallback = "") const;
@@ -19,6 +21,7 @@ public:
 
 private:
     std::map<std::string, std::map<std::string, std::string>> data_;
+    bool loaded_ = false;
 };
 
 // Pasta onde a DLL esta (bin/win_x64/plugins).

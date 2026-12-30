@@ -1,41 +1,15 @@
 #include "hotkeys.h"
 
-#include "config.h"
 #include "log.h"
+#include "shared/hotkey_combo.h"
 
 #include <windows.h>
 
 #include <chrono>
-#include <map>
-#include <sstream>
 
 namespace tc {
 
 namespace {
-
-int keyNameToVk(const std::string &upper) {
-    static const std::map<std::string, int> named = {
-        {"LEFT", VK_LEFT},   {"RIGHT", VK_RIGHT}, {"UP", VK_UP},         {"DOWN", VK_DOWN},
-        {"HOME", VK_HOME},   {"END", VK_END},     {"INSERT", VK_INSERT}, {"DELETE", VK_DELETE},
-        {"PGUP", VK_PRIOR},  {"PGDN", VK_NEXT},   {"SPACE", VK_SPACE},   {"ENTER", VK_RETURN},
-        {"TAB", VK_TAB},     {"BACKSPACE", VK_BACK}, {"MINUS", VK_OEM_MINUS}, {"-", VK_OEM_MINUS},
-        {"NUMMINUS", VK_SUBTRACT}, {"PLUS", VK_OEM_PLUS}, {"NUMPLUS", VK_ADD},
-    };
-    if (auto it = named.find(upper); it != named.end()) return it->second;
-    if (upper.size() == 1) {
-        const char c = upper[0];
-        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return c;
-    }
-    if (upper.size() >= 2 && upper[0] == 'F') {
-        const int n = std::atoi(upper.c_str() + 1);
-        if (n >= 1 && n <= 24) return VK_F1 + n - 1;
-    }
-    if (upper.rfind("NUMPAD", 0) == 0 && upper.size() == 7) {
-        const int n = upper[6] - '0';
-        if (n >= 0 && n <= 9) return VK_NUMPAD0 + n;
-    }
-    return 0;
-}
 
 bool down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
@@ -50,23 +24,17 @@ bool gameHasFocus() {
 } // namespace
 
 bool HotkeyListener::add(const std::string &action, const std::string &combo) {
-    if (combo.empty()) return false;
-    Binding b;
-    b.action = action;
-    std::stringstream ss(combo);
-    std::string part;
-    while (std::getline(ss, part, '+')) {
-        std::string p = trim(part);
-        for (auto &c : p) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        if (p == "CTRL") b.ctrl = true;
-        else if (p == "SHIFT") b.shift = true;
-        else if (p == "ALT") b.alt = true;
-        else b.vk = keyNameToVk(p);
-    }
-    if (!b.vk) {
+    hotkey::Combo parsed;
+    if (!hotkey::parse(combo, parsed)) {
         log::warn("Atalho invalido para '%s': %s", action.c_str(), combo.c_str());
         return false;
     }
+    Binding b;
+    b.action = action;
+    b.ctrl = parsed.ctrl;
+    b.shift = parsed.shift;
+    b.alt = parsed.alt;
+    b.vk = parsed.vk;
     bindings_.push_back(b);
     // "-" vale tanto no teclado principal quanto no numerico.
     if (b.vk == VK_OEM_MINUS) {

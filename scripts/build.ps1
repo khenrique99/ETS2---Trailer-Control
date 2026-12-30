@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Compila plugin + app, roda os testes e gera o zip da release em dist\ (so os 3 arquivos da pasta plugins).
+    Compila plugin + app, roda os testes e gera o zip da release em dist\ (o que vai para a pasta plugins do jogo).
 .DESCRIPTION
     Precisa do Visual Studio 2022 (ou Build Tools) com C++ e do SCS SDK em .\sdk.
     Uso:  powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-SkipTests] [-GameTag ETS2-1.62.x] [-TestPackage]
@@ -54,9 +54,13 @@ $dist = Join-Path $root 'dist'
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force $dist | Out-Null
 
-# O que vai para a release: so o zip com os 3 arquivos da pasta plugins do jogo
-# (o app fica junto da DLL: o atalho no jogo abre ele de la).
-$pluginFiles = @("$rel\trailer_control.dll", "$root\config\trailer_control.ini", "$rel\TrailerControl.exe")
+# O que vai para a release: so o zip para extrair na pasta plugins do jogo (o app fica junto da DLL:
+# o atalho no jogo abre ele de la). As licencas do ImGui e do MinHook vao com um nome proprio para nao
+# sobrescrever o arquivo de outro plugin na mesma pasta.
+$notices = "$root\build\stage\trailer_control-THIRD-PARTY-NOTICES.txt"
+New-Item -ItemType Directory -Force (Split-Path $notices) | Out-Null
+Copy-Item "$root\THIRD-PARTY-NOTICES.txt" $notices
+$pluginFiles = @("$rel\trailer_control.dll", "$root\config\trailer_control.ini", "$rel\TrailerControl.exe", $notices)
 Compress-Archive -Path $pluginFiles -DestinationPath (Join-Path $dist "$base-plugins.zip")
 
 # Opcional, para desenvolvimento: plugin + jogo falso + guias (fora da release)

@@ -16,6 +16,7 @@
 #include <eurotrucks2/scssdk_telemetry_eut2.h>
 
 #include "json.h"
+#include "overlay_selftest.h"
 #include "shared/ini_edit.h"
 #include "shared/ipc.h"
 
@@ -23,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -37,10 +39,30 @@ std::map<scs_event_t, std::pair<scs_telemetry_event_callback_t, scs_context_t>> 
 std::map<std::string, ChannelSub> g_channels;
 const scs_input_device_t *g_device = nullptr;
 bool g_trailerCoupled = true;
+std::mutex g_logMutex; // o painel loga das threads dele
+std::string g_log;
 
 SCSAPI_VOID logCb(const scs_log_type_t type, const scs_string_t msg) {
     const char *t = type == SCS_LOG_TYPE_error ? "ERRO " : type == SCS_LOG_TYPE_warning ? "AVISO" : "info ";
     std::printf("[jogo] %s %s\n", t, msg);
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    g_log += msg;
+    g_log += '\n';
+}
+
+bool logged(const char *needle) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    return g_log.find(needle) != std::string::npos;
+}
+
+void clearLog() {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    g_log.clear();
+}
+
+int expect(bool ok, const char *what) {
+    std::printf("[teste] %-14s -> %s\n", what, ok ? "OK" : "FALHOU");
+    return ok ? 0 : 1;
 }
 
 SCSAPI_RESULT regEvent(const scs_event_t e, const scs_telemetry_event_callback_t cb, const scs_context_t ctx) {
@@ -226,8 +248,9 @@ int selfTest(bool &held) {
         bool ok = false;
         for (int f = 0; f < 60 && !ok; ++f) {
             frame(held);
-            ok = readStatus(v) && v["last_command"]["seq"].asInt() == seq && v["last_command"]["ok"].asBool() &&
-                 v["app_hotkey"].asString() == "CTRL+MINUS" && !v["config_path"].asString().empty();
+            ok = readStatus(v) && v["last_command"]["seq"].asInt() == seq &&
+                 v["last_command"]["ok"].asBool() && v["app_hotkey"].asString() == "CTRL+A" &&
+                 !v["config_path"].asString().empty();
         }
         std::printf("[teste] %-14s -> %s  (%s)\n", "recarregar", ok ? "OK" : "FALHOU",
                     v["last_command"]["result"].asString().c_str());
@@ -249,7 +272,7 @@ int selfTest(bool &held) {
         bool ok = read && tc::ipc::writeAtomic(path, tc::ini::apply(original, {{"atalhos", "abrir_tela", "CTRL+F9"}})) &&
                   waitHotkey("CTRL+F9");
         // Devolve o .ini como estava (e confere que o plugin acompanha)
-        ok = tc::ipc::writeAtomic(path, original) && waitHotkey("CTRL+MINUS") && ok;
+        ok = tc::ipc::writeAtomic(path, original) && waitHotkey("CTRL+A") && ok;
         std::printf("[teste] %-14s -> %s\n", "ini vigiado", ok ? "OK" : "FALHOU");
         if (!ok) ++failures;
     }
@@ -317,6 +340,121 @@ int selfTest(bool &held) {
     return failures;
 }
 
+// ---- painel dentro do jogo ----
+
+// Quadros ate a condicao valer (no maximo ~5 s).
+template <class Condition> bool framesUntil(const overlaytest::Game &game, Condition condition) {
+    for (int f = 0; f < 300; ++f) {
+        game.frame();
+        if (condition()) return true;
+        Sleep(16);
+    }
+    return false;
+}
+
+bool panelOnScreen() {
+    return overlaytest::g_seen.corner < overlaytest::kGreen - 40;
+}
+bool sceneryOnScreen() {
+    return overlaytest::g_seen.corner == overlaytest::kGreen;
+}
+
+// Desvio instalado em cima de outro overlay, painel desenhando e fechando com Esc, e outro desvio por cima.
+int overlayInstalled(overlaytest::Game &game, void *present, void *present1) {
+    int failures = 0;
+    for (int i = 0; i < 100 && !logged("Painel no jogo: instalado"); ++i)
+        Sleep(50);
+    failures += expect(logged("Painel no jogo: instalado"), "painel instala");
+    failures += expect(!logged("nao consegui bloquear"), "entrada");
+    // Trocar o ponteiro da vtable derruba o jogo junto do overlay do Steam.
+    failures += expect(game.slot(overlaytest::kSlotPresent) == present &&
+                           game.slot(overlaytest::kSlotPresent1) == present1,
+                       "vtable intacta");
+    failures += expect(framesUntil(game, panelOnScreen), "painel desenha");
+    failures += expect(overlaytest::g_seen.calls > 0 && logged("recebendo os quadros"), "cadeia: antes");
+    // O painel nao pode ficar "aberto" bloqueando o jogo numa swap chain que deixou de ser apresentada.
+    failures += expect(game.newSwapChain() && framesUntil(game, panelOnScreen), "segue a nova swap chain");
+    PostMessageW(game.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+    failures += expect(framesUntil(game, sceneryOnScreen), "Esc fecha");
+
+    const bool later = MH_CreateHook(present1, reinterpret_cast<void *>(&overlaytest::laterOverlay),
+                                     reinterpret_cast<void **>(&overlaytest::g_seen.next1)) == MH_OK &&
+                       MH_EnableHook(present1) == MH_OK;
+    game.frame(true);
+    failures += expect(later && overlaytest::g_seen.calls1 == 1, "cadeia: depois");
+    return failures;
+}
+
+// Outro programa impede o desvio do DirectInput: o painel nao pode abrir com o jogo recebendo a entrada.
+HRESULT WINAPI noDirectInput(HINSTANCE, DWORD, const IID &, LPVOID *, IUnknown *) {
+    return E_FAIL;
+}
+
+int noInputTest(const scs_telemetry_init_params_v101_t &tp, decltype(&scs_telemetry_init) telInit,
+                decltype(&scs_telemetry_shutdown) telShutdown) {
+    overlaytest::Game game;
+    if (!game.create()) {
+        std::printf("[teste] PULADO: sem DirectX 11\n");
+        return 0;
+    }
+    HMODULE dinput = LoadLibraryW(L"dinput8.dll");
+    void *create = dinput ? reinterpret_cast<void *>(GetProcAddress(dinput, "DirectInput8Create")) : nullptr;
+    void *original = nullptr, *present = game.slot(overlaytest::kSlotPresent);
+    int failures = 0;
+    failures +=
+        expect(create && MH_Initialize() == MH_OK &&
+                   MH_CreateHook(create, reinterpret_cast<void *>(&noDirectInput), &original) == MH_OK &&
+                   MH_EnableHook(create) == MH_OK &&
+                   MH_CreateHook(present, reinterpret_cast<void *>(&overlaytest::earlierOverlay),
+                                 reinterpret_cast<void **>(&overlaytest::g_seen.next)) == MH_OK &&
+                   MH_EnableHook(present) == MH_OK,
+               "preparo");
+    failures += expect(telInit(SCS_TELEMETRY_VERSION_1_01, &tp) == SCS_RESULT_ok, "init");
+    for (int i = 0; i < 100 && !logged("nao consegui bloquear"); ++i)
+        Sleep(50);
+    failures +=
+        expect(logged("nao consegui bloquear") && logged("Usando o app externo"), "cai no app externo");
+    for (int f = 0; f < 60; ++f) {
+        game.frame();
+        Sleep(16);
+    }
+    failures += expect(sceneryOnScreen() && !logged("Painel no jogo: pronto"), "painel nao abre");
+    telShutdown();
+    std::printf("[teste] sem DirectInput: %d falha(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}
+
+// Instalacao tardia sem atalho: nada de desvio no menu; com o jogo rodando, instala e registra quem estava
+// la.
+int gameplayTest(const scs_telemetry_init_params_v101_t &tp, decltype(&scs_telemetry_init) telInit,
+                 decltype(&scs_telemetry_shutdown) telShutdown) {
+    overlaytest::Game game;
+    if (!game.create()) {
+        std::printf("[teste] PULADO: sem DirectX 11\n");
+        return 0;
+    }
+    unsigned char code[16];
+    void *present = game.slot(overlaytest::kSlotPresent);
+    std::memcpy(code, present, sizeof(code));
+    int failures = 0;
+    failures += expect(telInit(SCS_TELEMETRY_VERSION_1_01, &tp) == SCS_RESULT_ok, "init");
+    Sleep(1500);
+    failures += expect(!logged("Painel no jogo: instalado") && std::memcmp(code, present, sizeof(code)) == 0,
+                       "no menu nao desvia");
+    fireEvent(SCS_TELEMETRY_EVENT_started, nullptr);
+    for (int i = 0; i < 100 && !logged("Painel no jogo: instalado"); ++i)
+        Sleep(50);
+    failures += expect(logged("Painel no jogo: instalado"), "com o jogo rodando instala");
+    game.frame();
+    failures += expect(logged("antes do desvio: Present=") && logged("sem desvio") &&
+                           logged("depois do desvio: Present=") && logged("trailer_control.dll"),
+                       "evidencia no log");
+    failures += expect(logged("recebendo os quadros") && !logged("Painel no jogo: pronto"), "fechado");
+    telShutdown();
+    std::printf("[teste] instalacao tardia: %d falha(s)\n", failures);
+    return failures == 0 ? 0 : 1;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -325,6 +463,8 @@ int wmain(int argc, wchar_t **argv) {
         return 2;
     }
     const bool selftest = argc >= 3 && wcscmp(argv[2], L"--selftest") == 0;
+    const bool noInput = argc >= 3 && wcscmp(argv[2], L"--selftest-noinput") == 0;
+    const bool gameplay = argc >= 3 && wcscmp(argv[2], L"--selftest-gameplay") == 0;
     const int seconds = (argc >= 3 && !selftest) ? _wtoi(argv[2]) : 30;
     HMODULE dll = LoadLibraryW(argv[1]);
     if (!dll) {
@@ -340,6 +480,17 @@ int wmain(int argc, wchar_t **argv) {
         return 1;
     }
 
+    if (selftest || noInput || gameplay) {
+        // Pasta de troca propria: um jogo aberto nesta maquina nao recebe os comandos do teste.
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring folder(self);
+        folder = folder.substr(0, folder.find_last_of(L"\\/")) + L"\\ipc-selftest";
+        SetEnvironmentVariableW(tc::ipc::kFolderOverrideEnv, folder.c_str());
+        SetEnvironmentVariableW(tc::ipc::kHookDelayEnv, L"300");
+        if (!gameplay) SetEnvironmentVariableW(tc::ipc::kOverlayTestEnv, L"1"); // como o atalho apertado
+    }
+
     const scs_u32_t gameVersion = SCS_TELEMETRY_EUT2_GAME_VERSION_CURRENT;
 
     scs_input_init_params_v100_t ip{};
@@ -348,7 +499,6 @@ int wmain(int argc, wchar_t **argv) {
     ip.common.game_version = gameVersion;
     ip.common.log = logCb;
     ip.register_device = regDevice;
-    if (inInit(SCS_INPUT_VERSION_1_00, &ip) != SCS_RESULT_ok) std::printf("scs_input_init falhou\n");
 
     scs_telemetry_init_params_v101_t tp{};
     tp.common = ip.common;
@@ -356,6 +506,49 @@ int wmain(int argc, wchar_t **argv) {
     tp.unregister_from_event = unregEvent;
     tp.register_for_channel = regChannel;
     tp.unregister_from_channel = unregChannel;
+
+    if (noInput) return noInputTest(tp, telInit, telShutdown);
+    if (gameplay) return gameplayTest(tp, telInit, telShutdown);
+
+    // Painel: swap chain do "jogo" e um overlay que ja estava la antes do plugin.
+    overlaytest::Game game;
+    void *present = nullptr, *present1 = nullptr;
+    int overlayFailures = 0;
+    bool overlay = false;
+    if (selftest) {
+        overlay = game.create();
+        if (!overlay) std::printf("[teste] PULADO: sem DirectX 11, o painel no jogo nao foi testado\n");
+    }
+    if (overlay) {
+        present = game.slot(overlaytest::kSlotPresent);
+        present1 = game.slot(overlaytest::kSlotPresent1);
+        unsigned char code[16];
+        std::memcpy(code, present, sizeof(code));
+        // No TruckersMP nada e desviado.
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring mp(self);
+        mp = mp.substr(0, mp.find_last_of(L"\\/")) + L"\\core_ets2mp.dll";
+        HMODULE fakeTmp = LoadLibraryW(mp.c_str());
+        const bool started = telInit(SCS_TELEMETRY_VERSION_1_01, &tp) == SCS_RESULT_ok;
+        Sleep(900);
+        overlayFailures +=
+            expect(fakeTmp && started && logged("desligado no TruckersMP") &&
+                       !logged("Painel no jogo: instalado") && std::memcmp(code, present, sizeof(code)) == 0,
+                   "sem desvio MP");
+        telShutdown();
+        if (fakeTmp) FreeLibrary(fakeTmp);
+        clearLog();
+        overlayFailures +=
+            expect(MH_Initialize() == MH_OK &&
+                       MH_CreateHook(present, reinterpret_cast<void *>(&overlaytest::earlierOverlay),
+                                     reinterpret_cast<void **>(&overlaytest::g_seen.next)) == MH_OK &&
+                       MH_EnableHook(present) == MH_OK,
+                   "outro overlay");
+    }
+
+    if (inInit(SCS_INPUT_VERSION_1_00, &ip) != SCS_RESULT_ok) std::printf("scs_input_init falhou\n");
+
     if (telInit(SCS_TELEMETRY_VERSION_1_01, &tp) != SCS_RESULT_ok) {
         std::printf("scs_telemetry_init falhou\n");
         return 1;
@@ -377,11 +570,26 @@ int wmain(int argc, wchar_t **argv) {
 
     bool held = false;
     if (selftest) {
+        if (overlay) overlayFailures += overlayInstalled(game, present, present1);
         for (int f = 0; f < 10; ++f) frame(held);
-        const int failures = selfTest(held);
+        int failures = selfTest(held);
         telShutdown();
         inShutdown();
+        if (overlay) {
+            // Desligado, o desvio so repassa; um "sdk reinit" reaproveita o mesmo e o painel volta.
+            game.frame();
+            overlayFailures += expect(sceneryOnScreen(), "desligado");
+            clearLog();
+            const bool again = inInit(SCS_INPUT_VERSION_1_00, &ip) == SCS_RESULT_ok &&
+                               telInit(SCS_TELEMETRY_VERSION_1_01, &tp) == SCS_RESULT_ok;
+            overlayFailures += expect(
+                again && logged("desvio ja instalado") && framesUntil(game, panelOnScreen), "sdk reinit");
+            telShutdown();
+            inShutdown();
+        }
         FreeLibrary(dll);
+        std::printf("[teste] painel: %d falha(s)\n", overlayFailures);
+        failures += overlayFailures;
         return failures == 0 ? 0 : 1;
     }
     std::printf("[jogo] rodando %d s a 60 fps (Ctrl+C para sair)\n", seconds);

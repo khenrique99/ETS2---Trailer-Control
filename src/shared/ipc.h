@@ -30,11 +30,17 @@ namespace tc::ipc {
 
 constexpr int kProtocolVersion = 1;
 
-// Janela do app: o plugin a encontra pela classe para mostra-la (atalho Ctrl + -).
+// Janela do app: o plugin a encontra pela classe para mostra-la (atalho [atalhos] abrir_tela).
 constexpr const wchar_t *kAppWindowClass = L"ETS2TrailerControlApp";
 // plugin -> app: "mostre-se"; wParam = HWND da janela do jogo (para "voltar ao jogo").
 constexpr UINT kMsgShowFromGame = WM_APP + 0x54;
 constexpr const wchar_t *kFolderName = L"ETS2TrailerControl";
+// So para teste (fake_game --selftest): outra pasta de troca, para nao falar com o jogo de verdade.
+constexpr const wchar_t *kFolderOverrideEnv = L"TRAILER_CONTROL_IPC_DIR";
+// So para teste: com "1" o painel dentro do jogo abre sozinho assim que o desvio instala.
+constexpr const wchar_t *kOverlayTestEnv = L"TRAILER_CONTROL_OVERLAY_TEST";
+// So para teste: troca a espera antes de instalar o desvio do Present (milissegundos).
+constexpr const wchar_t *kHookDelayEnv = L"TRAILER_CONTROL_HOOK_DELAY_MS";
 constexpr const wchar_t *kStatusFile = L"status.json";
 constexpr const wchar_t *kCommandFile = L"command.txt";
 
@@ -45,6 +51,12 @@ constexpr unsigned kStaleMs = 3500;
 
 // Documentos\ETS2TrailerControl (cria se nao existir). Vazio se falhar.
 inline std::wstring folder() {
+    wchar_t other[MAX_PATH] = {};
+    const DWORD length = GetEnvironmentVariableW(kFolderOverrideEnv, other, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+        CreateDirectoryW(other, nullptr);
+        return other;
+    }
     PWSTR docs = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) return {};
     std::wstring dir = docs;

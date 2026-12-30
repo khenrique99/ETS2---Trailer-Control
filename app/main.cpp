@@ -6,9 +6,10 @@
 //
 // Uso: TrailerControl.exe [--demo]
 
-#include "model.h"
 #include "hotkey_text.h"
+#include "model.h"
 #include "settings.h"
+#include "shared/hotkey_combo.h"
 #include "shared/ini_edit.h"
 #include "shared/ipc.h"
 
@@ -120,7 +121,7 @@ void returnToGame();
 // Atalho que abre a tela (vem do plugin); com a tela na frente, ele tambem volta ao jogo.
 std::string appHotkey() {
     const std::string h = narrow(g.state.appHotkey);
-    return h.empty() ? std::string("CTRL+MINUS") : h;
+    return h.empty() ? std::string(tc::hotkey::kDefaultCombo) : h;
 }
 
 bool isAppHotkey(WPARAM vk) {
@@ -316,7 +317,7 @@ void setScenario(int index) {
     g.source->poll(g.state);
 }
 
-// Devolve o foco ao jogo e tira a tela da frente (Esc, Ctrl + - ou depois de um comando).
+// Devolve o foco ao jogo e tira a tela da frente (Esc, o atalho ou depois de um comando).
 void returnToGame() {
     if (g.gameHwnd && IsWindow(g.gameHwnd)) {
         SetForegroundWindow(g.gameHwnd);

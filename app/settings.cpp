@@ -2,6 +2,7 @@
 
 #include "hotkey_text.h"
 #include "model.h"
+#include "shared/hotkey_combo.h"
 #include "shared/ini_edit.h"
 #include "shared/ipc.h"
 
@@ -53,7 +54,7 @@ bool AppPrefs::save() const {
 
 namespace {
 
-constexpr const char *kDefaultCombo = "CTRL+MINUS";
+using hotkey::kDefaultCombo;
 
 enum Ctl {
     kLblCombo = 101,
@@ -91,7 +92,7 @@ HWND item(int id) { return GetDlgItem(g_dlg->hwnd, id); }
 void refresh() {
     SetWindowTextW(item(kLblCombo), g_dlg->capturing ? L"Aperte a combinação…" : prettyCombo(g_dlg->combo).c_str());
     SetWindowTextW(item(kLblHint), g_dlg->capturing
-                                       ? L"Ex.: Ctrl + -, Ctrl + F9, Alt + T.  Esc cancela."
+                                       ? L"Ex.: Ctrl + A, Ctrl + F9, Alt + T.  Esc cancela."
                                        : L"Clique em Alterar e aperte a combinação de teclas que quiser.");
     SetWindowTextW(item(kBtnChange), g_dlg->capturing ? L"Cancelar captura" : L"Alterar…");
     EnableWindow(item(kBtnSave), !g_dlg->capturing && !g_dlg->iniText.empty());
@@ -104,8 +105,8 @@ void build() {
     add(L"STATIC", L"", SS_CENTER | SS_CENTERIMAGE | SS_SUNKEN | SS_NOPREFIX, 20, 52, 400, 56, kLblCombo, g_dlg->big);
     add(L"STATIC", L"", SS_LEFT, 20, 116, 400, 22, kLblHint, g_dlg->font);
     add(L"BUTTON", L"Alterar…", BS_PUSHBUTTON | WS_TABSTOP, 20, 146, 160, 34, kBtnChange, g_dlg->font);
-    add(L"BUTTON", L"Usar o padrão (Ctrl + -)", BS_PUSHBUTTON | WS_TABSTOP, 190, 146, 230, 34, kBtnDefault,
-        g_dlg->font);
+    add(L"BUTTON", (L"Usar o padrão (" + prettyCombo(kDefaultCombo) + L")").c_str(),
+        BS_PUSHBUTTON | WS_TABSTOP, 190, 146, 230, 34, kBtnDefault, g_dlg->font);
     if (!haveIni) {
         add(L"STATIC", L"Abra o jogo com o plugin uma vez para a tela achar o trailer_control.ini.", SS_LEFT, 20,
             192, 400, 40, 0, g_dlg->font);
