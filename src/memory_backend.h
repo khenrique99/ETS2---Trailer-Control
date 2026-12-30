@@ -67,6 +67,7 @@ private:
     bool hookDistance(int jointIndex, std::uintptr_t master, double &meters) const;
     bool hasHoses(std::uintptr_t vehicle) const;
     bool isCoupled(std::uintptr_t trailer) const;
+    void setLegs(std::uintptr_t trailer, bool down) const;
     int chainFrom(std::uintptr_t first, std::uintptr_t *out, int max) const;
     void rebuildHoses(std::uintptr_t master, std::uintptr_t slave, bool masterHadHoses, bool pairConnected);
 

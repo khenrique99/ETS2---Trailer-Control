@@ -53,6 +53,16 @@ struct MemoryBackend::Layout {
     unsigned char sigClearHoses[16];
     unsigned char sigBuildHoses[16];
     unsigned char sigChainLength[16];
+
+    // Pes de apoio. rvaSetLegs == 0: versao sem este mapa, os pes nao sao mexidos.
+    std::uint32_t offStaticLegs;  // reboque -> byte: o modelo troca pecas brace_on/brace_off
+    std::uint32_t offSupportBody; // reboque -> corpo fisico do apoio (0 = nao tem)
+    std::uint32_t offSupportOn;   // reboque -> byte: apoio fisico ligado
+    std::uint32_t vtSlotLegs;     // vtable do reboque: void f(this, bool baixado), so troca as pecas
+    std::uint32_t rvaStaticLegs;  // alvo esperado de vtSlotLegs
+    std::uint32_t rvaSetLegs;     // void f(reboque, bool baixado, float velocidade): anima os pes
+    unsigned char sigStaticLegs[16];
+    unsigned char sigSetLegs[16];
 };
 
 namespace {
@@ -84,6 +94,48 @@ using HookPosCall = float *(__fastcall *)(std::uintptr_t self, float *out);
 bool safeCall(std::uintptr_t fn, std::uintptr_t self) {
     __try {
         reinterpret_cast<ThisCall>(fn)(self);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+using StaticLegsCall = void(__fastcall *)(std::uintptr_t self, bool down);
+using SetLegsCall = void(__fastcall *)(std::uintptr_t self, bool down, float speed);
+
+// Velocidade que o jogo passa ao animar os pes no engate e desengate do cavalo.
+constexpr float kLegSpeed = 1.0f / 3.0f;
+
+bool safeStaticLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
+    __try {
+        reinterpret_cast<StaticLegsCall>(fn)(self, down);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeSetLegs(std::uintptr_t fn, std::uintptr_t self, bool down) {
+    __try {
+        reinterpret_cast<SetLegsCall>(fn)(self, down, kLegSpeed);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeReadByte(std::uintptr_t addr, std::uint8_t &out) {
+    __try {
+        out = *reinterpret_cast<const std::uint8_t *>(addr);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool safeWriteByte(std::uintptr_t addr, std::uint8_t value) {
+    __try {
+        *reinterpret_cast<std::uint8_t *>(addr) = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -295,6 +347,14 @@ bool MemoryBackend::initialize(bool enabled, const std::string &expectedVersion,
             log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
             return false;
         }
+    }
+
+    if (layout_->rvaSetLegs != 0 &&
+        (!safeCompare(base_ + layout_->rvaSetLegs, layout_->sigSetLegs, 16) ||
+         !safeCompare(base_ + layout_->rvaStaticLegs, layout_->sigStaticLegs, 16))) {
+        statusText_ = "bytes da funcao 'pes de apoio' nao conferem (exe modificado?)";
+        log::warn("Backend de memoria: %s. Desativado.", statusText_.c_str());
+        return false;
     }
 
     statusText_ = "ativo (" + exeVersion_ + ")";
@@ -534,6 +594,34 @@ void MemoryBackend::rebuildHoses(std::uintptr_t master, std::uintptr_t slave, bo
     if (!ok) log::error("Backend de memoria: excecao ao recriar as mangueiras.");
 }
 
+// Mesma ordem do jogo ao soltar/engatar o reboque do cavalo: liga (ou desliga) o apoio fisico e depois
+// mexe nos pes. Modelos com pecas brace_on/brace_off so trocam a peca; os demais tem animacao.
+void MemoryBackend::setLegs(std::uintptr_t trailer, bool down) const {
+    if (layout_->rvaSetLegs == 0) {
+        log::info("Backend de memoria: pes de apoio nao mapeados nesta versao.");
+        return;
+    }
+    // So a classe de reboque do jogo tem estes campos e rotinas: confere antes de escrever qualquer byte.
+    std::uintptr_t vt = 0, fnParts = 0;
+    if (!safeReadPtr(trailer, vt) || !safeReadPtr(vt + layout_->vtSlotLegs, fnParts) ||
+        fnParts != base_ + layout_->rvaStaticLegs) {
+        log::warn("Backend de memoria: classe de reboque desconhecida; pes de apoio nao mexidos.");
+        return;
+    }
+    std::uintptr_t body = 0;
+    bool ok = safeReadPtr(trailer + layout_->offSupportBody, body);
+    if (ok && body != 0) ok = safeWriteByte(trailer + layout_->offSupportOn, down ? 1 : 0);
+
+    std::uint8_t staticLegs = 0;
+    ok = safeReadByte(trailer + layout_->offStaticLegs, staticLegs) && ok;
+    if (staticLegs != 0) {
+        ok = safeStaticLegs(fnParts, trailer, down) && ok;
+    } else {
+        ok = safeSetLegs(base_ + layout_->rvaSetLegs, trailer, down) && ok;
+    }
+    if (!ok) log::warn("Backend de memoria: nao consegui %s os pes de apoio.", down ? "baixar" : "levantar");
+}
+
 CouplingResult MemoryBackend::detach(const Joint &joint) {
     lastError_.clear();
     if (!available()) return CouplingResult::Unavailable;
@@ -556,6 +644,7 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         log::error("Backend de memoria: excecao ao desengatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
+    setLegs(slave, true);
     // Sem isto as mangueiras continuam presas ao reboque solto e esticam quando o caminhao se afasta.
     const std::uintptr_t front = trailerObject(joint.index - 1);
     if (front) {
@@ -622,7 +711,10 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
         log::error("Backend de memoria: excecao ao engatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
-    rebuildHoses(master, slave, hosesWereOn_[joint.index] || hasHoses(master), true);
+    // Se o jogo nao engatou de fato, o reboque continua apoiado e a mangueira em repouso.
+    const bool coupled = isCoupled(slave);
+    if (coupled) setLegs(slave, false);
+    rebuildHoses(master, slave, hosesWereOn_[joint.index] || hasHoses(master), coupled);
     log::info("Backend de memoria: articulacao %d engatada.", joint.index);
     return CouplingResult::Requested;
 }
@@ -689,6 +781,14 @@ const MemoryBackend::Layout kLayouts[] = {
         {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48},
         {0x48, 0x89, 0x4c, 0x24, 0x08, 0x55, 0x53, 0x41, 0x55, 0x41, 0x56, 0x48, 0x8d, 0xac, 0x24, 0x78},
         {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x99, 0x58, 0x10, 0x00},
+        0x1140,   // reboque -> pes por pecas do modelo
+        0x1158,   // reboque -> corpo do apoio
+        0x1168,   // reboque -> apoio ligado
+        0x328,    // vtable: trocar pecas brace_on/brace_off
+        0x62bde0, // trocar pecas (classe do reboque do jogo, vtable 0x22d6d08)
+        0x62bf20, // baixar/levantar os pes com animacao
+        {0x40, 0x53, 0x4c, 0x8b, 0x91, 0x60, 0x01, 0x00, 0x00, 0x0f, 0xb6, 0xda, 0x48, 0x8b, 0x81, 0x68},
+        {0x40, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x4c, 0x8d, 0xb9, 0x30, 0x12, 0x00},
     },
     {nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}},
 };
