@@ -5,6 +5,21 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Adicionado
+- Suporte ao ETS2 **1.62.4.2**: o desengate de dolly/bitrem volta a ligar nessa versão.
+- Painel dentro do jogo (DirectX 11), com a composição, um botão por articulação, o estado do plugin e os ajustes principais com salvar. Mouse e teclado vão só para o painel enquanto ele está aberto.
+- O painel tem o mesmo visual do painel do Trailer Sounds (cabeçalho, indicadores, abas Engates e Ajustes).
+- Ao desengatar uma articulação interna, os pés de apoio do reboque solto descem; ao engatar, sobem (1.62.4.2).
+- As câmeras externas (teclas 2 e 3) passam a enquadrar só o que continua engatado depois de desengatar uma articulação interna (1.62.4.2).
+- O botão do cavalo só aparece se o controle do plugin estiver associado no jogo; sem isso, engate e desengate o cavalo pela tecla do jogo (antes o comando ficava preso como "ocupado").
+- Corrigida a queda do jogo ao manobrar e se afastar depois de desengatar uma articulação interna (1.62.4.2).
+- Na 1.62.3.3 o desengate de dolly/bitrem fica desligado: sem o mapa daquela versão não há como impedir a queda do jogo.
+- `[ui] mode = game | external`: `external` (e o TruckersMP, ou quando o painel não pode ser instalado) usa o TrailerControl.exe como antes.
+
+### Alterado
+- O atalho padrão passou de Ctrl + - para **Ctrl + A**. Quem mantiver o `trailer_control.ini` antigo continua com o atalho dele: troque `abrir_tela` para `CTRL+A`.
+- O zip passa a levar `trailer_control-THIRD-PARTY-NOTICES.txt` (licenças do Dear ImGui e do MinHook).
+
 ## [1.1.0] - 2026-12-04
 
 ### Alterado
