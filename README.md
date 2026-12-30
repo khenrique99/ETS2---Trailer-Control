@@ -8,7 +8,7 @@ rodotrês, HCT, do jogo original e de mods.
 
 | | |
 |---|---|
-| **Versão** | 1.1.0 |
+| **Versão** | 1.2.0 |
 | **Jogo** | ETS2 **1.62.x** — desengate de dolly/bitrem mapeado para **1.62.4.2** |
 | **Sistema** | Windows 10/11 64 bits |
 | **Modo** | single-player e **Convoy**; no **TruckersMP** o desengate interno se desliga sozinho |

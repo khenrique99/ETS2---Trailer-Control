@@ -5,6 +5,8 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
 ### Adicionado
 - Suporte ao ETS2 **1.62.4.2**: o desengate de dolly/bitrem volta a ligar nessa versão.
 - Painel dentro do jogo (DirectX 11), com a composição, um botão por articulação, o estado do plugin e os ajustes principais com salvar. Mouse e teclado vão só para o painel enquanto ele está aberto.
