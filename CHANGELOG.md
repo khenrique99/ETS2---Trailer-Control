@@ -5,6 +5,9 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+### Alterado
+- Script de promoção para a `main`: o conflito só nos arquivos exclusivos da `dev` é resolvido sozinho.
+
 ## [1.2.1] - 2027-01-01
 
 ### Corrigido

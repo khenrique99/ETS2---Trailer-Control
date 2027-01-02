@@ -35,8 +35,14 @@ Invoke-Git pull --ff-only origin main
 
 git merge --no-ff --no-commit origin/dev
 if ($LASTEXITCODE -ne 0) {
-    Write-Warning 'Conflitos no merge. Resolva, remova os arquivos do Claude e faca o commit manualmente.'
-    exit 1
+    # Os arquivos do Claude nao existem na main: mudanca neles na dev vira conflito, que a remocao abaixo
+    # resolve. Qualquer outro conflito (ou falha sem conflito) continua parando o script.
+    $conflicts = @(git diff --name-only --diff-filter=U)
+    $others = @($conflicts | Where-Object { $_ -ne 'CLAUDE.md' -and $_ -notlike '.claude/*' })
+    if ($conflicts.Count -eq 0 -or $others.Count -gt 0) {
+        Write-Warning 'Conflitos no merge. Resolva, remova os arquivos do Claude e faca o commit manualmente.'
+        exit 1
+    }
 }
 
 foreach ($p in $ClaudePaths) {
