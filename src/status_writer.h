@@ -5,7 +5,7 @@
 
 namespace tc {
 
-constexpr const char *kPluginVersion = "1.2.0";
+constexpr const char *kPluginVersion = "1.2.1";
 
 struct StatusInfo {
     const CombinationSnapshot *snap = nullptr;

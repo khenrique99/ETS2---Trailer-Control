@@ -5,6 +5,11 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-01
+
+### Corrigido
+- Teleportar (câmera livre 0 + Ctrl + F9) com um reboque solto pelo plugin fazia ele nascer em cima ou no meio dos outros. Agora o conjunto chega montado: os soltos são engatados de novo, com os pés de apoio levantados e as mangueiras ligadas. Testado na 1.62.4.2 num tritrem com a articulação 2 solta; outros teleportes do jogo que movam os reboques também os engatam, ainda sem teste.
+
 ## [1.2.0] - 2026-12-29
 
 ### Adicionado

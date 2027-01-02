@@ -249,6 +249,7 @@ void Controller::tick() {
     const unsigned long long now = GetTickCount64();
     checkMultiplayer(now);
     watchConfig(now);
+    MemoryBackend::instance().finishTeleport();
     if (now - lastInboxPollMs_ >= kInboxPollMs) {
         lastInboxPollMs_ = now;
         // Mesmo seq de novo = reenvio do app (acrescentou num command.txt que ainda nao tinhamos
