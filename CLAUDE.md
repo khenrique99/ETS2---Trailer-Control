@@ -139,7 +139,7 @@ skill `release-standard`, `.claude/skills/release-standard/SKILL.md`):
 
 ---
 
-## 3. Arquitetura atual (1.2.0)
+## 3. Arquitetura atual (1.2.1)
 
 Camadas e regras em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); só o que é novo já nasceu em camadas.
 
@@ -154,6 +154,7 @@ src/
   application/             regras do painel (panel_model) e o contrato painel <-> Controller (panel_host)
   presentation/overlay/    painel dentro do jogo: DirectX 11 + Dear ImGui, MinHook no Present e no DirectInput
   hotkeys.*                teclado com o jogo em foco
+  domain/                  regras puras (lista de reboques soltos)
   status_writer.*          Documentos\ETS2TrailerControl\status.json
   command_inbox.* / app_launcher.*   comandos do app externo e abertura do TrailerControl.exe
   config.* / log.* / shared/         .ini, log do jogo ([TrailerControl]) e código comum com o app
@@ -247,6 +248,7 @@ Objetivo: entender como o jogo representa a corrente de reboques.
 - [ ] (v0.2 ainda usa a tabela `kLayouts` no código, contra a regra 2.3) Assinaturas por versão em `signatures/<versao>.ini` + ferramenta para validar uma
       versão nova (relatório de quais padrões resolveram)
 - [x] Desativar backend de memória no TruckersMP — v0.2; Convoy liberado (`permitir_convoy`) — v0.2
+- [x] (1.2.1) Teleporte (câmera livre + Ctrl + F9) engata de novo os reboques soltos; testado em tritrem, articulação 2, em 01/01/2027
 - [ ] Validar o desengate interno no Convoy (como os outros jogadores veem o reboque solto)
 - [~] Comportamento com save/load, trabalho (entrega de carga) com parte da composição
       solta, reboques próprios (trailer ownership). Save/load e entrega funcionam segundo o Kelvin (29/12/2026, sem log); reboques próprios sem teste
