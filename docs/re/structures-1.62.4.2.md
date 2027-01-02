@@ -108,8 +108,8 @@ Ao carregar um save (inclusive o automático) os reboques são objetos novos e o
 ## Teleporte com reboque solto
 
 Relato do Kelvin: com uma articulação interna solta, teleportar (câmera livre 0 + Ctrl + F9) faz o reboque
-solto nascer em cima ou no meio dos outros. A causa abaixo é de **análise estática**; ainda não foi
-conferida com o jogo rodando só pelo resultado (roteiro abaixo).
+solto nascer em cima ou no meio dos outros. A causa abaixo é de **análise estática**; no jogo, só o resultado
+foi conferido (roteiro abaixo).
 
 | Item | Valor | O que faz |
 |---|---|---|
