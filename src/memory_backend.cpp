@@ -1,5 +1,6 @@
 #include "memory_backend.h"
 
+#include "domain/loose_trailers.h"
 #include "log.h"
 #include "trailer_registry.h"
 
@@ -9,8 +10,7 @@
 
 #include <psapi.h> // exige windows.h antes
 
-#include <array>
-#include <atomic>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -91,6 +91,11 @@ struct MemoryBackend::Layout {
     unsigned char sigJointAngle[16];
     std::uint32_t rvaTrailerCleanup; // limpeza do reboque antes de ser destruido (vtable +8)
     unsigned char sigTrailerCleanup[16];
+    // bool f(controlador, destino, bool, bool, bool): teleporta o caminhao e leva a corrente junto.
+    std::uint32_t rvaTeleport;
+    std::uint32_t rvaMoveTrailer; // void f(reboque, destino): o teleporte move cada reboque com esta
+    unsigned char sigTeleport[16];
+    unsigned char sigMoveTrailer[16];
 };
 
 namespace {
@@ -364,28 +369,10 @@ SingleHookCall g_reconnect = nullptr;
 SingleHookCall g_trailerCleanup = nullptr;
 std::uint32_t g_jointOffset = 0;
 std::uint32_t g_nextOffset = 0;
+std::uint32_t g_masterOffset = 0;
 
 // Reboques que o plugin soltou e que o jogo continua vendo na corrente.
-std::array<std::atomic<std::uintptr_t>, kMaxTrailers> g_loose{};
-
-bool isLoose(std::uintptr_t trailer) {
-    for (const auto &slot : g_loose) {
-        if (trailer != 0 && slot.load() == trailer) return true;
-    }
-    return false;
-}
-
-void setLoose(std::uintptr_t trailer, bool loose) {
-    for (auto &slot : g_loose) {
-        std::uintptr_t expected = trailer;
-        slot.compare_exchange_strong(expected, 0);
-    }
-    if (!loose) return;
-    for (auto &slot : g_loose) {
-        std::uintptr_t expected = 0;
-        if (slot.compare_exchange_strong(expected, trailer)) return;
-    }
-}
+LooseTrailers g_loose;
 
 // Quando o angulo entre os dois passa do limite o jogo mexe na junta do de tras sem conferir se ela
 // existe: no solto ela foi destruida, e o jogo fechava.
@@ -398,19 +385,48 @@ std::uintptr_t __fastcall jointAngleHook(std::uintptr_t front, std::uintptr_t re
 // Ao engatar um reboque o jogo religa o de tras, sem olhar a distancia: puxaria o solto de longe.
 std::uintptr_t __fastcall reconnectHook(std::uintptr_t master) {
     std::uintptr_t next = 0;
-    if (safeReadPtr(master + g_nextOffset, next) && isLoose(next)) return 0;
+    if (safeReadPtr(master + g_nextOffset, next) && g_loose.contains(next)) return 0;
     return g_reconnect(master);
 }
 
 // O jogo recria os cabos par a par pela corrente inteira; ate o solto eles esticariam sem limite.
 std::uintptr_t __fastcall buildHosesHook(std::uintptr_t front, std::uintptr_t rear) {
-    return g_buildHoses(front, isLoose(rear) ? 0 : rear);
+    return g_buildHoses(front, g_loose.contains(rear) ? 0 : rear);
 }
 
 // Um reboque novo pode nascer no mesmo endereco: o que esta sendo desfeito sai da lista.
 std::uintptr_t __fastcall trailerCleanupHook(std::uintptr_t self) {
-    setLoose(self, false);
+    g_loose.forget(self);
     return g_trailerCleanup(self);
+}
+
+// Os tres ultimos argumentos sao bool no jogo; repassados como vieram (o 5o vem da pilha).
+using TeleportCall = std::uintptr_t(__fastcall *)(std::uintptr_t controller, std::uintptr_t destination,
+                                                  std::uintptr_t flag3, std::uintptr_t flag4,
+                                                  std::uintptr_t flag5);
+TeleportCall g_teleport = nullptr;
+PairHookCall g_moveTrailer = nullptr;
+
+// O teleporte leva ao destino todos os reboques da corrente e engata o 1o, que religa os de tras. Com o
+// religamento do solto bloqueado, ele ficava no destino, em cima dos outros.
+std::uintptr_t __fastcall teleportHook(std::uintptr_t controller, std::uintptr_t destination,
+                                       std::uintptr_t flag3, std::uintptr_t flag4, std::uintptr_t flag5) {
+    // Backend desligado: nao daria para levantar os pes depois, entao o solto continua protegido.
+    if (!MemoryBackend::instance().available()) {
+        return g_teleport(controller, destination, flag3, flag4, flag5);
+    }
+    g_loose.beginTeleport();
+    const std::uintptr_t result = g_teleport(controller, destination, flag3, flag4, flag5);
+    g_loose.endTeleport([](std::uintptr_t trailer) {
+        std::uintptr_t master = 0;
+        return safeReadPtr(trailer + g_masterOffset, master) && master != 0;
+    });
+    return result;
+}
+
+std::uintptr_t __fastcall moveTrailerHook(std::uintptr_t trailer, std::uintptr_t destination) {
+    g_loose.onMove(trailer);
+    return g_moveTrailer(trailer, destination);
 }
 
 } // namespace
@@ -624,6 +640,10 @@ bool MemoryBackend::installGuards() {
          reinterpret_cast<void **>(&g_buildHoses)},
         {layout_->rvaTrailerCleanup, layout_->sigTrailerCleanup,
          reinterpret_cast<void *>(&trailerCleanupHook), reinterpret_cast<void **>(&g_trailerCleanup)},
+        {layout_->rvaTeleport, layout_->sigTeleport, reinterpret_cast<void *>(&teleportHook),
+         reinterpret_cast<void **>(&g_teleport)},
+        {layout_->rvaMoveTrailer, layout_->sigMoveTrailer, reinterpret_cast<void *>(&moveTrailerHook),
+         reinterpret_cast<void **>(&g_moveTrailer)},
     };
     static_assert(sizeof(guards) / sizeof(guards[0]) == kGuardCount);
     for (const Guard &g : guards) {
@@ -633,6 +653,7 @@ bool MemoryBackend::installGuards() {
     if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) return false;
     g_jointOffset = layout_->offTrailerJoint;
     g_nextOffset = layout_->offTrailerNext;
+    g_masterOffset = layout_->offTrailerMaster;
 
     for (int i = 0; i < kGuardCount; ++i) {
         void *target = reinterpret_cast<void *>(base_ + guards[i].rva);
@@ -927,7 +948,7 @@ CouplingResult MemoryBackend::detach(const Joint &joint) {
         log::error("Backend de memoria: excecao ao desengatar articulacao %d.", joint.index);
         return CouplingResult::Unavailable;
     }
-    setLoose(slave, true);
+    g_loose.add(slave);
     setLegs(slave, true);
     // Sem isto as mangueiras continuam presas ao reboque solto e esticam quando o caminhao se afasta.
     const std::uintptr_t front = trailerObject(joint.index - 1);
@@ -986,13 +1007,13 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
             break;
         }
     }
-    setLoose(slave, false); // a guarda deixa religar este
+    g_loose.remove(slave); // a guarda deixa religar este
     const bool called = safeCall(base_ + layout_->rvaReconnectSlave, master);
     if (cutSlot != 0 && !safeWritePtr(cutSlot, cutValue)) {
         log::error("Backend de memoria: nao consegui devolver o elo do reboque de tras (articulacao %d).",
                    joint.index);
     }
-    if (!isCoupled(slave)) setLoose(slave, true);
+    if (!isCoupled(slave)) g_loose.add(slave);
     if (!called) {
         lastError_ = "excecao ao chamar a rotina de engate";
         log::error("Backend de memoria: excecao ao engatar articulacao %d.", joint.index);
@@ -1005,6 +1026,29 @@ CouplingResult MemoryBackend::attach(const Joint &joint) {
     refreshCameras();
     log::info("Backend de memoria: articulacao %d engatada.", joint.index);
     return CouplingResult::Requested;
+}
+
+// So leitura de estado e listas dentro do desvio; o que escreve na memoria do jogo fica para ca, na
+// thread do jogo (frame_start). As mangueiras de quem engatou o proprio teleporte ja refez.
+void MemoryBackend::finishTeleport() {
+    const std::vector<std::uintptr_t> moved = g_loose.takeReleased();
+    if (moved.empty() || !available()) return;
+    int coupled = 0;
+    for (int i = 1; i < kMaxTrailers; ++i) {
+        const std::uintptr_t trailer = trailerObject(i);
+        if (!trailer) break;
+        if (std::find(moved.begin(), moved.end(), trailer) == moved.end()) continue;
+        if (isCoupled(trailer)) {
+            setLegs(trailer, false);
+            ++coupled;
+        } else if (const std::uintptr_t front = trailerObject(i - 1)) {
+            // Movido e nao engatado: o jogo pode ter ligado a mangueira ate ele antes de voltar a lista.
+            rebuildHoses(front, trailer, hasHoses(front), false);
+        }
+    }
+    refreshCameras();
+    log::info("Backend de memoria: teleporte: %d de %d reboque(s) solto(s) engatado(s) de novo.", coupled,
+              static_cast<int>(moved.size()));
 }
 
 namespace {
@@ -1093,6 +1137,10 @@ const MemoryBackend::Layout kLayouts[] = {
         {0x48, 0x85, 0xd2, 0x0f, 0x84, 0x00, 0x02, 0x00, 0x00, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48},
         0x770480, // limpeza do reboque antes da destruicao
         {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57},
+        0x5dce30, // teleporte do jogador
+        0x771da0, // mover reboque no teleporte
+        {0x44, 0x88, 0x4c, 0x24, 0x20, 0x44, 0x88, 0x44, 0x24, 0x18, 0x55, 0x53, 0x41, 0x54, 0x41, 0x55},
+        {0x48, 0x89, 0x6c, 0x24, 0x18, 0x48, 0x89, 0x7c, 0x24, 0x20, 0x41, 0x56, 0x48, 0x81, 0xec, 0xd0},
     },
     {nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}},
 };

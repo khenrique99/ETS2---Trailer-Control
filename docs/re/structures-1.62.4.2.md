@@ -105,6 +105,60 @@ Sem o mapa das guardas (1.62.3.3) o backend de memória fica desativado. No Truc
 Ao carregar um save (inclusive o automático) os reboques são objetos novos e o jogo os religa
 (`0x62b595`): o esperado é o solto voltar engatado. No jogo: ver "Teste no jogo".
 
+## Teleporte com reboque solto
+
+Relato do Kelvin: com uma articulação interna solta, teleportar (câmera livre 0 + Ctrl + F9) faz o reboque
+solto nascer em cima ou no meio dos outros. A causa abaixo é de **análise estática**; ainda não foi
+conferida com o jogo rodando só pelo resultado (roteiro abaixo).
+
+| Item | Valor | O que faz |
+|---|---|---|
+| teleporte do jogador | `0x5dce30` | `bool f(controlador, destino*, bool, bool, bool)`; `controlador+0x18` = caminhão, `+0xC8` = 1º reboque |
+| mover reboque | `0x771da0` | `(reboque, destino*)`: leva o corpo e as rodas do reboque ao destino, sem religar nada |
+| engate forçado do 1º reboque | `0x5db870` | chama `vt[0x310]` no 1º reboque (`0x5db986`); no fim de `engatar` vem `reconectar` |
+
+Assinatura de `0x5dce30`: o prólogo grava `r8b` e `r9b` nas casas do chamador e usa `rcx` e `rdx`; o único
+argumento lido da pilha é um byte em `[rsp+0x28]` na entrada (`0x5dd751`, `[rbp+0x230]`). Os chamadores
+conferidos preenchem só esse (`[rsp+0x20]` antes do `call`). Devolve `al` (0 sem caminhão, `0x5dce66`).
+
+O que a rotina faz com os reboques:
+
+1. Com o terceiro argumento ligado, não move nem reengata reboque algum (`0x5dcfe7`, `0x5dd6b9`, `0x5dd803`).
+2. Com o quarto ligado, testa se o destino está livre; se não estiver, nada é movido (`0x5dd64a` e os testes de
+   `0x5dd6d7`, `0x5dd74c` e `0x5dd80c`), **mas** `0x5db870` ainda roda (`0x5dd847`).
+3. Nos demais casos chama `0x771da0` para cada reboque de `+0x1058`, sem olhar o mestre (`0x5dd6f6`, antes de
+   mover o caminhão, e `0x5dd817`, depois).
+4. `0x5db870` (chamada com `dl=1`, `r8b=0`) vai direto ao `vt[0x310]` do 1º reboque, apaga as mangueiras
+   (`0x866bf0`) e as recria pela corrente (`0x865d30`).
+
+Como o plugin não deixa `reconectar` religar quem ele soltou, o solto (e o que vier atrás) ficava no ponto de
+destino, em cima dos outros. O plugin desvia `0x5dce30` e `0x771da0`: durante o teleporte, o solto que o jogo
+**mover** sai da lista de soltos e o próprio jogo o engata e refaz as mangueiras. O que não for movido (itens
+1 e 2) continua solto, e assim não é puxado de longe. No quadro seguinte o plugin levanta os pés de quem
+engatou e avisa as câmeras; quem foi movido e não engatou volta para a lista.
+
+Os 16 bytes iniciais de `0x771da0` aparecem em mais uma função do exe. A conferência é no RVA fixo desta
+versão, como nas demais, e não uma busca.
+
+A rotina tem 36 chamadores, entre eles o comando `teleport/goto` do console (`0x5c71e0`, chamada em
+`0x5c76e3`): outros teleportes do jogo que movam os reboques também engatam os soltos. Há caminhos que movem
+e engatam fora dela (`0x5dab40`, `0x78a4d0`), sem desvio.
+
+### Roteiro de teste no jogo
+
+ETS2 1.62.4.2, tritrem São Pedro. Conferir no `game.log.txt` se as guardas foram instaladas. Em 01/01/2027 o
+Kelvin testou e relatou que deu certo; o log da sessão mostra a articulação 2 desengatada, a linha
+`teleporte: 1 de 1 reboque(s) solto(s) engatado(s) de novo` e o jogo encerrado normalmente. Os itens sem
+resultado não têm registro.
+
+| # | Passo | Esperado | Resultado |
+|---|---|---|---|
+| 1 | Tudo engatado, câmera 0 e Ctrl + F9 | igual a antes | |
+| 2 | Soltar a articulação 2, afastar e teleportar para um lugar livre | conjunto montado, pés levantados, mangueiras ligadas; o log traz `teleporte: 1 de 1 reboque(s) solto(s) engatado(s) de novo` | ok (relato e log) |
+| 3 | Manobrar em curva fechada e usar as câmeras 2 e 3 | sem queda, câmeras no conjunto inteiro | |
+| 4 | Soltar a articulação 1 e teleportar | os dois reboques de trás chegam engatados | |
+| 5 | Com o solto longe, teleportar para dentro de um obstáculo | se o jogo recusar, o solto continua solto, onde estava | |
+
 ## Ponteiro do jogo
 
 | Item | 1.62.3.3 | 1.62.4.2 |

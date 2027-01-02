@@ -43,6 +43,9 @@ public:
     CouplingResult detach(const Joint &joint) override;
     CouplingResult attach(const Joint &joint) override;
 
+    // Pes, mangueiras e cameras dos reboques soltos que um teleporte moveu. Chamar no frame_start.
+    void finishTeleport();
+
     // Estado real da articulacao k >= 1 lido da memoria. false = nao deu para ler.
     bool probeCoupled(int jointIndex, bool &coupled) const;
 
@@ -82,7 +85,7 @@ private:
     void removeGuards();
     bool chainHookInstalled_ = false;
     bool tailHookInstalled_ = false;
-    static constexpr int kGuardCount = 4;
+    static constexpr int kGuardCount = 6;
     void *guardTargets_[kGuardCount] = {};
 
     // Articulacao k tinha mangueiras antes de soltar (para recriar ao engatar).

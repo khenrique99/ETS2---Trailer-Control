@@ -49,6 +49,9 @@ rodotrês, HCT, do jogo original e de mods.
   sem reiniciar o jogo.
 - Para engatar caminhão parado: limite de 3 km/h. Para engatar uma articulação interna, os
   engates precisam estar a até 1,5 m.
+- Ao teleportar (câmera livre + Ctrl + F9), o jogo leva o conjunto inteiro e o que o plugin tinha
+  soltado chega engatado de novo; no código, vale também para outros teleportes do jogo, ainda sem teste
+  (1.62.4.2).
 
 Outras opções (velocidade máxima, liga/desliga do desengate interno, distância, palavras que
 identificam dolly de mod) ficam no `trailer_control.ini`, com comentários explicando cada uma.

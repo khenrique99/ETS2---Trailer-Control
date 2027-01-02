@@ -54,6 +54,7 @@ if(EXISTS "${SCS_SDK_DIR}/include/scssdk_telemetry.h")
         src/log.cpp
         src/config.cpp
         src/trailer_registry.cpp
+        src/domain/loose_trailers.cpp
         src/input_backend.cpp
         src/memory_backend.cpp
         src/hotkeys.cpp
@@ -113,7 +114,8 @@ endif()
 # ---------------------------------------------------------------- testes (sem o jogo)
 enable_testing()
 add_executable(tc_tests tests/tests.cpp app/json.cpp app/model.cpp app/hotkey_text.cpp src/command_inbox.cpp src/shared/ini_edit.cpp
-    src/shared/hotkey_combo.cpp src/application/panel_model.cpp)
+    src/shared/hotkey_combo.cpp src/application/panel_model.cpp
+    src/domain/loose_trailers.cpp)
 target_include_directories(tc_tests PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/app")
 target_compile_definitions(tc_tests PRIVATE ${TC_DEFINES})
 if(MSVC)

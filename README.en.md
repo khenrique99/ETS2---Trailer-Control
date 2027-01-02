@@ -49,6 +49,9 @@ train, triple, HCT, from the base game and from mods.
   1 s, no game restart.
 - The truck must be stopped (3 km/h limit). To couple an internal joint, the hitches must be
   within 1.5 m of each other.
+- Teleporting (free camera + Ctrl + F9) moves the whole combination, and whatever the plugin had
+  uncoupled arrives coupled again; the code also covers other in-game teleports, not yet tested
+  (1.62.4.2).
 
 Other options (max speed, internal uncoupling on/off, distance, words that identify mod dollies)
 live in `trailer_control.ini`, with comments explaining each one.

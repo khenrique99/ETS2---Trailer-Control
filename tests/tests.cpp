@@ -2,6 +2,7 @@
 // Uso: ctest -C Release  (ou rodar tc_tests.exe direto)
 #include "application/panel_model.h"
 #include "command_inbox.h"
+#include "domain/loose_trailers.h"
 #include "hotkey_text.h"
 #include "json.h"
 #include "model.h"
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -427,6 +429,63 @@ void testSettingsDraft() {
     CHECK(draft.value() == applied);
 }
 
+void testLooseTrailers() {
+    tc::LooseTrailers loose;
+    loose.add(0x100);
+    loose.add(0x100); // repetido nao ocupa outra vaga
+    loose.add(0x200);
+    loose.add(0);
+    CHECK(loose.contains(0x100) && loose.contains(0x200) && !loose.contains(0));
+    loose.remove(0x100);
+    CHECK(!loose.contains(0x100) && loose.contains(0x200));
+
+    // fora do teleporte, mover o reboque nao libera o religamento
+    loose.add(0x100);
+    loose.onMove(0x100);
+    CHECK(loose.contains(0x100));
+    CHECK(loose.takeReleased().empty());
+
+    // teleporte: o que o jogo move pode ser religado; o que ele deixa continua solto
+    loose.add(0x300);
+    loose.beginTeleport();
+    loose.onMove(0x100);
+    loose.onMove(0x100); // o jogo move antes e depois do caminhao
+    loose.onMove(0x300);
+    loose.onMove(0x999); // engatado o tempo todo: nao entra em lista nenhuma
+    CHECK(!loose.contains(0x100) && !loose.contains(0x300) && loose.contains(0x200));
+    loose.endTeleport([](std::uintptr_t trailer) { return trailer == 0x100; });
+    CHECK(!loose.contains(0x100)); // engatou
+    CHECK(loose.contains(0x300));  // foi movido mas nao engatou: volta a ser solto
+    const auto released = loose.takeReleased();
+    CHECK(released.size() == 2);
+    CHECK(std::count(released.begin(), released.end(), 0x100) == 1);
+    CHECK(std::count(released.begin(), released.end(), 0x300) == 1);
+    CHECK(loose.takeReleased().empty());
+    loose.onMove(0x200); // o teleporte ja acabou
+    CHECK(loose.contains(0x200));
+
+    // so a thread do teleporte libera
+    loose.beginTeleport();
+    std::thread other([&loose] { loose.onMove(0x200); });
+    other.join();
+    CHECK(loose.contains(0x200));
+
+    // reboque destruido sai de tudo
+    loose.onMove(0x200);
+    loose.forget(0x200);
+    loose.forget(0x300);
+    loose.endTeleport([](std::uintptr_t) { return false; });
+    CHECK(!loose.contains(0x200) && !loose.contains(0x300));
+    CHECK(loose.takeReleased().empty());
+
+    // mais reboques do que o jogo aceita: os excedentes sao ignorados
+    tc::LooseTrailers full;
+    for (std::uintptr_t t = 1; t <= tc::kMaxTrailers + 1; ++t)
+        full.add(t);
+    CHECK(full.contains(tc::kMaxTrailers));
+    CHECK(!full.contains(tc::kMaxTrailers + 1));
+}
+
 } // namespace
 
 int main() {
@@ -449,6 +508,7 @@ int main() {
     testPanelModel();
     testSaveNeedsIni();
     testSettingsDraft();
+    testLooseTrailers();
     std::printf("%d verificacoes, %d falha(s)\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
